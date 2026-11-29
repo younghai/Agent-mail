@@ -121,7 +121,7 @@ function DailyTimelineBars({ daily }: { daily: DailyTimelineItem[] }) {
 		<div className="space-y-4">
 			{daily.length === 0 ? (
 				<div className="rounded-xl border border-dashed border-kumo-line p-8 text-center text-sm text-kumo-subtle">
-					No daily timeline data yet. Add tasks or enable VITE_ADMIN_DEMO_DATA=true for a sample operating view.
+					No daily timeline data yet. Add a task and today&apos;s operator flow will appear here.
 				</div>
 			) : daily.map((item) => {
 				const score = DAILY_STATUS_SCORE[item.status] ?? 50;
@@ -354,10 +354,7 @@ function DraftReviewOverview({ queue }: { queue?: AdminActionQueue }) {
 }
 
 function AIAgentsOverview({ data }: { data: AdminOverview }) {
-	const rows = data.charts.aiUsageByDay.length > 0 ? data.charts.aiUsageByDay : [
-		{ date: "2026-05-04", agentId: "triage-agent", calls: 58, inputTokens: 14800, outputTokens: 3200, chatHits: 9, costUsd: 3.2, errors: 0, blocked: 1, limit: 120 },
-		{ date: "2026-05-05", agentId: "timeline-agent", calls: 42, inputTokens: 11200, outputTokens: 2800, chatHits: 7, costUsd: 2.7, errors: 1, blocked: 0, limit: 120 },
-	];
+	const rows = data.charts.aiUsageByDay;
 	const jobs = data.aiJobs ?? [];
 	return (
 		<div className="space-y-4">
@@ -373,7 +370,9 @@ function AIAgentsOverview({ data }: { data: AdminOverview }) {
 						<tr><th className="px-4 py-3">Agent</th><th className="px-4 py-3">Date</th><th className="px-4 py-3">Calls</th><th className="px-4 py-3">Tokens</th><th className="px-4 py-3">Cost</th><th className="px-4 py-3">Limit</th></tr>
 					</thead>
 					<tbody>
-						{rows.map((row) => (
+						{rows.length === 0 ? (
+							<tr><td colSpan={6} className="px-4 py-6 text-center text-kumo-subtle">No AI usage yet. It appears after an agent runs on this mailbox.</td></tr>
+						) : rows.map((row) => (
 							<tr key={`${row.date}-${row.agentId}`} className="border-t border-kumo-line">
 								<td className="px-4 py-3 font-medium">{row.agentId}</td>
 								<td className="px-4 py-3 text-kumo-subtle">{row.date}</td>
