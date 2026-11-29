@@ -7,6 +7,7 @@ import { useState } from "react";
 import { Link as RouterLink, useNavigate } from "react-router";
 import { useMailboxParams } from "~/hooks/useMailboxParams";
 import { ADMIN_TOKENS } from "~/admin/designTokens";
+import { adminPageFill } from "~/admin/pageFrame";
 import { useSlaMetrics, type SlaWindow } from "~/queries/sla";
 import { useUIStore } from "~/hooks/useUIStore";
 
@@ -183,7 +184,7 @@ export default function SlaDashboardRoute() {
 	};
 
 	return (
-		<div className="h-full min-h-screen overflow-y-auto text-kumo-default" style={{ background: ADMIN_TOKENS.surface }}>
+		<div className={`${adminPageFill(mailboxSlug)} overflow-y-auto text-kumo-default`} style={{ background: ADMIN_TOKENS.surface }}>
 			<header className="border-b border-kumo-line bg-kumo-base/90 backdrop-blur">
 				<div className="mx-auto flex max-w-7xl items-center justify-between px-4 py-4 md:px-6">
 					<div>

@@ -11,6 +11,7 @@ import { useMailboxParams } from "~/hooks/useMailboxParams";
 import { ADMIN_TOKENS } from "~/admin/designTokens";
 import { DEMO_ACTION_QUEUE, DEMO_DAILY_TIMELINE, DEMO_WEEKLY_TIMELINE, EMPTY_OVERVIEW, makeDemoOverview } from "~/admin/demoData";
 import { getOperationSection, STATUS_LABELS } from "~/admin/domain";
+import { adminPageFill } from "~/admin/pageFrame";
 import { DAILY_STATUS_SCORE, buildDailyTimeline, buildWeeklyTimeline, type DailyTimelineItem, type WeeklyTimelineItem } from "~/admin/timeline";
 import api, { ApiError } from "~/services/api";
 import type { AdminActionQueue, AdminClient, AdminOverview, AdminTask, AdminTaskStatus } from "~/types";
@@ -662,7 +663,7 @@ export default function AdminRoute() {
 	if (error || !data) {
 		if (error && !isLoading && !isDemoMode) {
 			return (
-				<div className="h-full min-h-screen overflow-y-auto bg-kumo-recessed p-8">
+				<div className={`${adminPageFill(mailboxSlug)} overflow-y-auto bg-kumo-recessed p-8`}>
 					<div className="mx-auto max-w-3xl rounded-2xl border border-kumo-line bg-kumo-base p-8">
 						<h1 className="text-xl font-semibold text-kumo-default">Admin dashboard unavailable</h1>
 						<p className="mt-2 text-kumo-subtle">{error instanceof Error ? error.message : "Failed to load admin data."}</p>
@@ -675,7 +676,7 @@ export default function AdminRoute() {
 	if (!dashboardData) return null;
 
 	return (
-		<div className="h-full min-h-screen overflow-y-auto text-kumo-default" style={{ background: ADMIN_TOKENS.surface }}>
+		<div className={`${adminPageFill(mailboxSlug)} overflow-y-auto text-kumo-default`} style={{ background: ADMIN_TOKENS.surface }}>
 			<header className="border-b border-kumo-line bg-kumo-base/90 backdrop-blur">
 				<div className="mx-auto flex max-w-7xl items-center justify-between px-4 py-4 md:px-6">
 					<div>

@@ -8,6 +8,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { Link as RouterLink, useParams } from "react-router";
 import { useMailboxParams } from "~/hooks/useMailboxParams";
+import { adminPageFill } from "~/admin/pageFrame";
 import api from "~/services/api";
 import type { AdminTask, AdminTaskStatus } from "~/types";
 
@@ -56,12 +57,12 @@ export default function AdminTaskRoute() {
 	});
 
 	if (isLoading) {
-		return <div className="flex h-full min-h-screen items-center justify-center bg-kumo-recessed"><Loader size="lg" /></div>;
+		return <div className={`flex ${adminPageFill(mailboxSlug)} items-center justify-center bg-kumo-recessed`}><Loader size="lg" /></div>;
 	}
 
 	if (error || !data) {
 		return (
-			<div className="h-full min-h-screen overflow-y-auto bg-kumo-recessed p-8">
+			<div className={`${adminPageFill(mailboxSlug)} overflow-y-auto bg-kumo-recessed p-8`}>
 				<div className="mx-auto max-w-3xl rounded-2xl border border-kumo-line bg-kumo-base p-8">
 					<h1 className="text-xl font-semibold">Task unavailable</h1>
 					<p className="mt-2 text-kumo-subtle">{error instanceof Error ? error.message : "Failed to load task."}</p>
@@ -92,7 +93,7 @@ export default function AdminTaskRoute() {
 	};
 
 	return (
-		<div className="h-full min-h-screen overflow-y-auto bg-[#eef1e8]">
+		<div className={`${adminPageFill(mailboxSlug)} overflow-y-auto bg-[#eef1e8]`}>
 			<header className="border-b border-kumo-line bg-kumo-base">
 				<div className="mx-auto max-w-7xl px-4 py-5 md:px-6">
 					<RouterLink to={adminBase} className="mb-3 inline-flex items-center gap-2 text-sm text-kumo-subtle no-underline hover:text-kumo-default">

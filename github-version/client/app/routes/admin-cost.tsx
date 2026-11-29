@@ -7,6 +7,7 @@ import { useQuery } from "@tanstack/react-query";
 import { Link as RouterLink } from "react-router";
 import { useMailboxParams } from "~/hooks/useMailboxParams";
 import { ADMIN_TOKENS } from "~/admin/designTokens";
+import { adminPageFill } from "~/admin/pageFrame";
 import api from "~/services/api";
 
 export function meta() {
@@ -253,7 +254,7 @@ export default function AdminCostRoute() {
 	const isLoading = dailyLoading || monthlyLoading || modelsLoading;
 
 	return (
-		<div className="h-full min-h-screen overflow-y-auto text-kumo-default" style={{ background: ADMIN_TOKENS.surface }}>
+		<div className={`${adminPageFill(mailboxSlug)} overflow-y-auto text-kumo-default`} style={{ background: ADMIN_TOKENS.surface }}>
 			<header className="border-b border-kumo-line bg-kumo-base/90 backdrop-blur">
 				<div className="mx-auto flex max-w-7xl items-center justify-between px-4 py-4 md:px-6">
 					<div>
