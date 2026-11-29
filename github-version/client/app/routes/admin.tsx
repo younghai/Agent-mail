@@ -6,11 +6,11 @@ import { Banner, Button, Input, Select, Textarea, useKumoToastManager } from "@c
 import { ArrowLeftIcon, CaretDownIcon, ChartLineUpIcon, PlusIcon } from "@phosphor-icons/react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { type FormEvent, type ReactNode, useEffect, useMemo, useState } from "react";
-import { Link as RouterLink, useLocation } from "react-router";
+import { Link as RouterLink, useLocation, useNavigate } from "react-router";
 import { useMailboxParams } from "~/hooks/useMailboxParams";
 import { ADMIN_TOKENS } from "~/admin/designTokens";
 import { DEMO_ACTION_QUEUE, DEMO_DAILY_TIMELINE, DEMO_WEEKLY_TIMELINE, EMPTY_OVERVIEW, makeDemoOverview } from "~/admin/demoData";
-import { getOperationSection, STATUS_LABELS } from "~/admin/domain";
+import { getOperationSection, OPERATION_SECTIONS, STATUS_LABELS } from "~/admin/domain";
 import { adminPageFill } from "~/admin/pageFrame";
 import { DAILY_STATUS_SCORE, buildDailyTimeline, buildWeeklyTimeline, type DailyTimelineItem, type WeeklyTimelineItem } from "~/admin/timeline";
 import api, { ApiError } from "~/services/api";
@@ -570,6 +570,7 @@ export default function AdminRoute() {
 	const backTarget = mailboxSlug ? `/mailbox/${mailboxSlug}` : "/";
 	const backLabel = mailboxSlug ? "Mailbox" : "Mailboxes";
 	const activeSection = location.hash.slice(1);
+	const navigate = useNavigate();
 	const { data, isLoading, error } = useQuery({
 		queryKey: ["admin", "overview"],
 		queryFn: () => api.getAdminOverview(),
@@ -586,16 +587,22 @@ export default function AdminRoute() {
 		[data, isDemoMode],
 	);
 	const queueData = isDemoMode ? DEMO_ACTION_QUEUE : actionQueue;
+	const hasSections = dashboardData != null;
 
+	const scrollToSection = (hash: string) =>
+		document.getElementById(hash)?.scrollIntoView({ behavior: "smooth", block: "start" });
+
+	// The effect below does not run again for the hash that is already set, so scroll by hand then.
+	const openSection = (hash: string) => {
+		if (location.hash === `#${hash}`) scrollToSection(hash);
+		else navigate(`#${hash}`);
+	};
+
+	// On a cold load the sections only render once the data has arrived, after the effect's first run.
 	useEffect(() => {
-		if (!location.hash) return;
-		window.requestAnimationFrame(() => {
-			document.getElementById(location.hash.slice(1))?.scrollIntoView({
-				behavior: "smooth",
-				block: "start",
-			});
-		});
-	}, [location.hash]);
+		if (!location.hash || !hasSections) return;
+		window.requestAnimationFrame(() => scrollToSection(location.hash.slice(1)));
+	}, [location.hash, hasSections]);
 
 	const createClient = useMutation({
 		mutationFn: api.createAdminClient,
@@ -705,8 +712,31 @@ export default function AdminRoute() {
 					<div className="hidden rounded-full bg-kumo-fill px-4 py-2 text-sm text-kumo-subtle md:block">
 						{isDemoMode ? "Viewing sample dashboard data" : `Updated ${new Date(dashboardData.generatedAt).toLocaleString()}`}
 					</div>
+					</div>
+				</header>
+
+			<nav
+				aria-label="Operations sections"
+				className="sticky top-0 z-10 border-b border-kumo-line bg-kumo-base/90 backdrop-blur"
+			>
+				<div className="mx-auto flex max-w-7xl gap-1 overflow-x-auto px-4 py-2 md:px-6">
+					{OPERATION_SECTIONS.map((item) => (
+						<button
+							key={item.key}
+							type="button"
+							onClick={() => openSection(item.hash)}
+							aria-current={activeSection === item.hash ? "true" : undefined}
+							className={`shrink-0 cursor-pointer rounded-full border px-3 py-1.5 text-sm transition-colors ${
+								activeSection === item.hash
+									? "border-kumo-line bg-kumo-fill font-semibold text-kumo-default"
+									: "border-transparent text-kumo-subtle hover:bg-kumo-tint hover:text-kumo-default"
+							}`}
+						>
+							{item.label}
+						</button>
+					))}
 				</div>
-			</header>
+			</nav>
 
 			<main className="mx-auto max-w-7xl space-y-6 px-4 py-6 md:px-6">
 				{isDemoMode && (

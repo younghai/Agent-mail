@@ -22,7 +22,6 @@ import {
 import { useMemo, useState } from "react";
 import { Link, useLocation, useNavigate } from "react-router";
 import { Folders, SYSTEM_FOLDER_IDS } from "shared/folders";
-import { OPERATION_SECTIONS } from "~/admin/domain";
 import { useCreateFolder, useFolders } from "~/queries/folders";
 import { useMailbox } from "~/queries/mailboxes";
 import { useUIStore } from "~/hooks/useUIStore";
@@ -46,16 +45,6 @@ const SYSTEM_FOLDER_LINKS = [
 	{ id: Folders.TRASH, label: "Trash" },
 ];
 
-const OPERATION_ICONS: Record<string, React.ReactNode> = {
-	requests: <FileIcon size={18} weight="regular" />,
-	tasks: <PencilSimpleIcon size={18} weight="regular" />,
-	clients: <FolderIcon size={18} weight="regular" />,
-	timeline: <ChartLineUpIcon size={18} weight="regular" />,
-	"draft-review": <FileIcon size={18} weight="regular" />,
-	"ai-agents": <ChartLineUpIcon size={18} weight="regular" />,
-	reports: <ChartLineUpIcon size={18} weight="regular" />,
-};
-
 interface FolderLinkProps {
 	to: string;
 	icon: React.ReactNode;
@@ -72,7 +61,8 @@ function FolderLink({
 	onClick,
 }: FolderLinkProps) {
 	const location = useLocation();
-	const isActive = `${location.pathname}${location.hash}` === to;
+	// Compared by path: the Operations page is still the open page while one of its sections (#requests) is.
+	const isActive = location.pathname === to;
 
 	return (
 		<Link
@@ -254,24 +244,6 @@ export default function Sidebar() {
 					</div>
 				)}
 
-				{/* Workspace controls */}
-				<div className="pt-5 mt-5 border-t border-kumo-line">
-					<div className="px-3 mb-1.5">
-						<span className="text-xs uppercase tracking-wider font-semibold text-kumo-subtle">
-							Operations
-						</span>
-					</div>
-					{OPERATION_SECTIONS.map((item) => (
-						<FolderLink
-							key={item.key}
-							to={`/mailbox/${mailboxSlug}/admin#${item.hash}`}
-							icon={OPERATION_ICONS[item.key]}
-							label={item.label}
-							onClick={handleNavClick}
-						/>
-					))}
-				</div>
-
 				<div className="pt-5 mt-5 border-t border-kumo-line">
 					<div className="px-3 mb-1.5">
 						<span className="text-xs uppercase tracking-wider font-semibold text-kumo-subtle">
@@ -279,16 +251,16 @@ export default function Sidebar() {
 						</span>
 					</div>
 					<FolderLink
+						to={`/mailbox/${mailboxSlug}/admin`}
+						icon={<ChartLineUpIcon size={18} weight="regular" />}
+						label="Operations"
+						onClick={handleNavClick}
+					/>
+					<FolderLink
 						to={`/mailbox/${mailboxSlug}/settings`}
 						icon={<GearSixIcon size={18} weight="regular" />}
 						label="Settings"
 						onClick={handleNavClick}
-					/>
-					<FolderLink
-						to={`/mailbox/${mailboxSlug}/admin`}
-						icon={<ChartLineUpIcon size={18} weight="regular" />}
-						label="Dashboard"
-					onClick={handleNavClick}
 					/>
 					<FolderLink
 						to={`/mailbox/${mailboxSlug}/admin/sla`}
