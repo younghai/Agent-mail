@@ -8,7 +8,7 @@ Use **this entire folder as the top level of the GitHub repository**. Uploading 
 
 ## 1. Package Status and Scope
 
-- First packaged: **2026-11-03**. Revised **2026-11-26** — the fixes are in [2.1](#21-fixes-in-the-2026-11-26-revision), which also lists what to check before pulling the revision into Replit.
+- First packaged: **2026-11-03**. Revised **2026-11-26** — the fixes are in [2.1](#21-fixes-in-the-2026-11-26-revision), which also lists what to check before pulling the revision into Replit. Revised again **2026-11-30** — the sidebar and the admin pages, in [2.3](#23-changes-in-the-2026-11-30-revision).
 - Includes the production build/run path for Replit and administrator login.
 - The previous Cloudflare Workers sources and their documentation are preserved.
 - Real email sending, real campaign execution, and real AI calls in production are **not enabled**.
@@ -73,9 +73,25 @@ Underneath: email rows have one shape from every endpoint; the list no longer sh
 ### 2.2 Left as it was, deliberately
 
 - The Cloudflare Workers deployment target (`client/workers/`, `wrangler.jsonc` and the Cloudflare build config) is preserved. `wrangler.jsonc` names a production domain. Retiring it is an owner's decision.
-- The sidebar has 18 links in three groups. The first-run audit measures this against a budget of 8; the main group alone has 7. Not redesigned here.
+- The sidebar's 18 links were left alone in this revision. The 2026-11-30 revision restructures them; see [2.3](#23-changes-in-the-2026-11-30-revision).
 - `smtp_config` and `ai_conversations` have no readers. Dropping a table is a data deletion and was not done.
 - On a client's page, a company name in an email body counts only where its words stand together, each as a whole word or the start of one. A name buried inside a longer word, or a two-word name whose words appear in different places, no longer counts. The address and the subject match as before. One measured edge remains: the search index stores the subject, the sender's name and the body as one run of words, so a two-word name also matches where its first word ends the subject and the next field begins with its second.
+
+### 2.3 Changes in the 2026-11-30 revision
+
+The sidebar was the one finding of the audit left to the owner. Three layouts were built and measured on the production build. The measured one is in this tree, in three commits that each stand on their own.
+
+| Area | Until 2026-11-26 | Since 2026-11-30 |
+|---|---|---|
+| Sidebar | 18 links. At a window 900px high, SLA and logout fell below the fold | 11 links: six folders, Inbox Zero, **Operations**, Settings, SLA, logout. None below the fold at 900px |
+| Operations page | Seven sidebar links jumped into the sections of one page, and a twelfth link, "Dashboard", opened that page | One sidebar entry, **Operations**. The page carries a row of seven pills (Requests to Reports) that stays under the banner while the page scrolls |
+| Address of a section | Opening `/admin#requests` in a new tab stayed at the top | Scrolls to the section, opens it and marks its pill |
+| Admin pages | The first scroll slid the top 57px of the page under the banner, and the back link disappeared | The page fits the space below the banner. The back link stays reachable |
+| AI Agents section | On a mailbox with no AI usage, the table showed two rows of made-up usage | Says that there is no usage yet |
+
+What it costs: from the Inbox a section is two clicks instead of one, and three taps on a phone instead of two. Inside the Operations page it is one click, where a phone needed the drawer or a scroll past ten cards.
+
+A test fails if a page under the mailbox layout asks for the viewport's height again. The measurements are in the client's change log: `github-version/client/docs/change-logs/2026-11-30-client-sidebar-operations-hub.md`.
 
 ## 3. Repository Layout
 
