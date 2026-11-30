@@ -681,8 +681,9 @@ export default function AdminRoute() {
 
 	if (!dashboardData) return null;
 
+	// isolate keeps the section row's z-index inside this page, so a menu opened from the page, which is drawn at the end of the document without a z-index, stays above the row.
 	return (
-		<div className={`${adminPageFill(mailboxSlug)} overflow-y-auto text-kumo-default`} style={{ background: ADMIN_TOKENS.surface }}>
+		<div className={`${adminPageFill(mailboxSlug)} isolate overflow-y-auto text-kumo-default`} style={{ background: ADMIN_TOKENS.surface }}>
 			<header className="border-b border-kumo-line bg-kumo-base/90 backdrop-blur">
 				<div className="mx-auto flex max-w-7xl items-center justify-between px-4 py-4 md:px-6">
 					<div>
