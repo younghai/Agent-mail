@@ -11,6 +11,7 @@ import { useMailboxParams } from "~/hooks/useMailboxParams";
 import { useKeyboardShortcut } from "~/hooks/useKeyboardShortcut";
 import { useUIStore } from "~/hooks/useUIStore";
 import { useEmail, useEmails, useMoveEmail, useUpdateEmail } from "~/queries/emails";
+import { useReadOnlyLogin } from "~/queries/pipeline";
 import InboxZeroCard, { InboxZeroEmpty } from "~/components/InboxZeroCard";
 import type { Email } from "~/types";
 
@@ -67,6 +68,7 @@ export default function InboxZeroRoute() {
 	const { mailboxId, mailboxSlug } = useMailboxParams();
 	const navigate = useNavigate();
 	const { startCompose } = useUIStore();
+	const readOnly = useReadOnlyLogin();
 	const moveEmail = useMoveEmail();
 	const updateEmail = useUpdateEmail();
 
@@ -79,7 +81,7 @@ export default function InboxZeroRoute() {
 		}),
 		[],
 	);
-	const { data: emailData, isLoading } = useEmails(mailboxId, params);
+	const { data: emailData, isLoading, isError, refetch } = useEmails(mailboxId, params);
 	const allEmails = emailData?.emails ?? [];
 
 	// ---- Queue state ----
@@ -126,29 +128,30 @@ export default function InboxZeroRoute() {
 	}, []);
 
 	const handleArchive = useCallback(() => {
-		if (!mailboxId || !currentEmail) return;
+		if (readOnly || !mailboxId || !currentEmail) return;
 		moveEmail.mutate(
 			{ mailboxId, id: currentEmail.id, folderId: Folders.ARCHIVE },
-			{ onSettled: advanceAfterAction },
+			{ onSuccess: advanceAfterAction },
 		);
-	}, [mailboxId, currentEmail, moveEmail, advanceAfterAction]);
+	}, [readOnly, mailboxId, currentEmail, moveEmail, advanceAfterAction]);
 
 	const handleDelete = useCallback(() => {
-		if (!mailboxId || !currentEmail) return;
+		if (readOnly || !mailboxId || !currentEmail) return;
+		if (!window.confirm("이 메일을 삭제할까요? 삭제한 메일은 되살릴 수 없습니다.")) return;
 		moveEmail.mutate(
 			{ mailboxId, id: currentEmail.id, folderId: Folders.TRASH },
-			{ onSettled: advanceAfterAction },
+			{ onSuccess: advanceAfterAction },
 		);
-	}, [mailboxId, currentEmail, moveEmail, advanceAfterAction]);
+	}, [readOnly, mailboxId, currentEmail, moveEmail, advanceAfterAction]);
 
 	const handleReply = useCallback(() => {
-		if (!shownEmail) return;
+		if (readOnly || !shownEmail) return;
 		// Mark as read first
 		if (mailboxId && !shownEmail.read) {
 			updateEmail.mutate({ mailboxId, id: shownEmail.id, data: { read: true } });
 		}
 		startCompose({ mode: "reply", originalEmail: shownEmail });
-	}, [shownEmail, mailboxId, updateEmail, startCompose]);
+	}, [readOnly, shownEmail, mailboxId, updateEmail, startCompose]);
 
 	const handleSkip = useCallback(() => {
 		dispatch({ type: "next" });
@@ -164,18 +167,20 @@ export default function InboxZeroRoute() {
 		enabled: shortcutsEnabled,
 	});
 	useKeyboardShortcut("a", handleArchive, {
-		enabled: shortcutsEnabled,
+		enabled: shortcutsEnabled && !readOnly,
 	});
 	useKeyboardShortcut("d", handleDelete, {
-		enabled: shortcutsEnabled,
+		enabled: shortcutsEnabled && !readOnly,
 	});
 	useKeyboardShortcut("r", handleReply, {
-		enabled: shortcutsEnabled,
+		enabled: shortcutsEnabled && !readOnly,
 	});
 	useKeyboardShortcut("Escape", goBack, { enabled: true });
 
 	// ---- Render ----
-	const isEmpty = queue.remaining === 0 && !isLoading;
+	// A failed list is not an empty one: "all processed" is only said when the
+	// server answered and there was nothing left.
+	const isEmpty = queue.remaining === 0 && !isLoading && !isError;
 
 	return (
 		<div className="flex flex-col h-full">
@@ -212,6 +217,12 @@ export default function InboxZeroRoute() {
 					<div className="flex justify-center py-16">
 						<Loader size="lg" />
 					</div>
+				) : isError ? (
+					<div className="mx-auto max-w-md rounded-xl border border-kumo-line bg-kumo-base p-6 text-center">
+						<h2 className="text-base font-semibold text-kumo-default">읽지 않은 메일을 불러오지 못했습니다</h2>
+						<p className="mt-1 text-sm text-kumo-subtle">처리할 메일이 없는 것이 아닙니다. 연결을 확인한 뒤 다시 시도해 주세요.</p>
+						<Button variant="primary" size="sm" className="mt-4" onClick={() => { void refetch(); }}>다시 시도</Button>
+					</div>
 				) : isEmpty ? (
 					<InboxZeroEmpty />
 				) : detailPending || !shownEmail ? (
@@ -228,6 +239,7 @@ export default function InboxZeroRoute() {
 							onDelete={handleDelete}
 							onReply={handleReply}
 							onSkip={handleSkip}
+							readOnly={readOnly}
 						/>
 					</div>
 				)}

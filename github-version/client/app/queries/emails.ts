@@ -21,9 +21,10 @@ export function useEmails(
 	params: Record<string, string>,
 	options?: { enabled?: boolean; refetchInterval?: number },
 ) {
-	const queryParams = params.folder
-		? { ...params, threaded: "true" }
-		: params;
+	const queryParams = params;
+	// `threaded=true` is not sent: the Replit server does not group a folder's
+	// messages into conversations, and asking for it only hid that fact. The
+	// list header says "메일 N건" rather than calling each row a conversation.
 
 	return useQuery<EmailListResponse>({
 		queryKey: mailboxId
@@ -98,6 +99,7 @@ function useInvalidateEmailData() {
 	const qc = useQueryClient();
 	return (mailboxId: string) => {
 		qc.invalidateQueries({ queryKey: ["emails", mailboxId] });
+		qc.invalidateQueries({ queryKey: ["search", mailboxId] });
 		qc.invalidateQueries({
 			queryKey: queryKeys.folders.list(mailboxId),
 		});
@@ -107,6 +109,8 @@ function useInvalidateEmailData() {
 export function useSendEmail() {
 	const invalidate = useInvalidateEmailData();
 	return useMutation({
+		// The composer and the panel show this failure themselves.
+		meta: { errorHandled: true },
 		mutationFn: ({
 			mailboxId,
 			email,
@@ -127,34 +131,29 @@ export function useUpdateEmail() {
 			api.updateEmail(mailboxId, id, data),
 		onMutate: async ({ mailboxId, id, data }) => {
 			// Only target list queries (3rd key element is an object = params),
-			// NOT detail queries (string = emailId) or thread queries.
+			// NOT detail queries (string = emailId) or thread queries. Search
+			// results are patched the same way, under their own key family.
 			const isListQuery = (query: { queryKey: readonly unknown[] }) =>
-				query.queryKey[0] === "emails" &&
 				query.queryKey[1] === mailboxId &&
-				typeof query.queryKey[2] === "object" &&
-				query.queryKey[2] !== null;
+				(query.queryKey[0] === "emails"
+					? typeof query.queryKey[2] === "object" && query.queryKey[2] !== null
+					: query.queryKey[0] === "search");
 
 			// Cancel in-flight list queries so they don't overwrite our optimistic update
-			await qc.cancelQueries({
-				queryKey: ["emails", mailboxId],
-				predicate: isListQuery,
-			});
+			await qc.cancelQueries({ predicate: isListQuery });
 
 			// Snapshot current email list caches for rollback
-			const listQueries = qc.getQueriesData<{ emails: Email[]; totalCount: number }>({
-				queryKey: ["emails", mailboxId],
-				predicate: isListQuery,
-			});
+			const listQueries = qc.getQueriesData<{ emails?: Email[]; results?: Email[]; totalCount?: number }>({ predicate: isListQuery });
 
-			// Optimistically patch every cached email list that contains this email
+			// Optimistically patch every cached list and search result that contains this email
 			for (const [key, cached] of listQueries) {
-				if (!cached?.emails) continue;
-				qc.setQueryData(key, {
-					...cached,
-					emails: cached.emails.map((e) =>
-						e.id === id ? { ...e, ...(data as Partial<Email>) } : e,
-					),
-				});
+				if (!cached) continue;
+				const rows = cached.emails ?? cached.results;
+				if (!rows) continue;
+				const patched = rows.map((e) => e.id === id ? { ...e, ...(data as Partial<Email>) } : e);
+				qc.setQueryData(key, cached.emails
+					? { ...cached, emails: patched }
+					: { ...cached, results: patched });
 			}
 
 			// Also patch the detail cache
@@ -232,6 +231,8 @@ export function useMoveEmail() {
 export function useSaveDraft() {
 	const invalidate = useInvalidateEmailData();
 	return useMutation({
+		// The composer and the panel show this failure themselves.
+		meta: { errorHandled: true },
 		mutationFn: ({
 			mailboxId,
 			draft,
@@ -255,6 +256,8 @@ export function useSaveDraft() {
 export function useReplyToEmail() {
 	const invalidate = useInvalidateEmailData();
 	return useMutation({
+		// The composer and the panel show this failure themselves.
+		meta: { errorHandled: true },
 		mutationFn: ({
 			mailboxId,
 			emailId,
@@ -268,6 +271,8 @@ export function useReplyToEmail() {
 export function useForwardEmail() {
 	const invalidate = useInvalidateEmailData();
 	return useMutation({
+		// The composer and the panel show this failure themselves.
+		meta: { errorHandled: true },
 		mutationFn: ({
 			mailboxId,
 			emailId,

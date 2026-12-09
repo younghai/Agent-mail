@@ -25,6 +25,17 @@ export default function MailboxRoute() {
 	// The email list and search views place the composer beside their content.
 	const composerInline = /\/(emails|search)(\/|$)/.test(location.pathname);
 
+	// The mobile drawer closes on Escape and returns focus to the page; the
+	// global Escape binding belongs to the email panel.
+	useEffect(() => {
+		if (!isSidebarOpen) return;
+		const onKeyDown = (event: KeyboardEvent) => {
+			if (event.key === "Escape") closeSidebar();
+		};
+		window.addEventListener("keydown", onKeyDown);
+		return () => window.removeEventListener("keydown", onKeyDown);
+	}, [isSidebarOpen, closeSidebar]);
+
 	useEffect(() => {
 		if (
 			prevMailboxIdRef.current &&
@@ -63,6 +74,9 @@ export default function MailboxRoute() {
 
 			{/* Sidebar: hidden on mobile by default, shown as overlay when open */}
 			<div
+				role={isSidebarOpen ? "dialog" : undefined}
+				aria-modal={isSidebarOpen ? true : undefined}
+				aria-label={isSidebarOpen ? "메뉴" : undefined}
 className={`fixed inset-y-0 left-0 z-40 w-64 md:relative md:block md:z-0 ${
 isSidebarOpen ? "block" : "hidden"
 				}`}

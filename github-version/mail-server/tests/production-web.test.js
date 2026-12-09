@@ -12,10 +12,16 @@ const sessionSecret = 'test-session-secret-with-at-least-32-characters';
 
 function memoryStore() {
   const tokens = new Map();
-  let attempts = 0;
+  const attempts = new Map();
   return {
-    allowAttempt: async () => ++attempts <= 10,
+    // Mirrors the durable store: a count per key, refused over its limit.
+    allowAttempt: async (key, limit = 10) => {
+      const next = (attempts.get(key) ?? 0) + 1;
+      attempts.set(key, next);
+      return next <= limit;
+    },
     create: async (key, version) => tokens.set(key, version),
+    credentialOf: async key => tokens.get(key) ?? '',
     has: async (key, version) => tokens.get(key) === version,
     remove: async key => tokens.delete(key),
     expire: () => tokens.clear(),
@@ -46,8 +52,8 @@ async function fixture(t, options = {}) {
   t.after(async () => { server.closeAllConnections(); await new Promise(resolve => server.close(resolve)); await rm(dir, { recursive: true }); });
   const request = (path, options = {}) => fetch(`http://${host}${path}`, { redirect: 'manual', ...options });
   const origin = `https://${host}`; // Simulate Replit TLS terminating before Express.
-  const login = (value = password, headers = {}) => request('/auth/login', {
-    method: 'POST', headers: { origin, ...headers }, body: new URLSearchParams({ password: value }),
+  const login = (value = password, headers = {}, fields = {}) => request('/auth/login', {
+    method: 'POST', headers: { origin, ...headers }, body: new URLSearchParams({ password: value, ...fields }),
   });
   return { request, login, origin, store };
 }
@@ -143,4 +149,47 @@ test('password rotation and another instance share durable session semantics', a
   assert.equal((await second.request('/api/v1/mailboxes', { headers: { cookie } })).status, 200);
   const rotated = await fixture(t, { store, password: 'a-different-long-password' });
   assert.equal((await rotated.request('/api/v1/mailboxes', { headers: { cookie } })).status, 401);
+});
+
+// Synthetic approver credential for this suite only.
+const approverPassword = 'a-test-approver-password-only-654321';
+const asApprover = { as: 'approver' };
+
+test('the approver is a second, separate login: never the administrator\'s password, and ended by its own rotation', async t => {
+  // Without a second password there is no second login to offer.
+  const plain = await fixture(t);
+  const offered = await (await plain.request('/auth/login')).text();
+  assert.doesNotMatch(offered, /승인권자/);
+  assert.equal((await (await plain.request('/auth/session')).json()).approverConfigured, false);
+  assert.equal((await plain.login(approverPassword, {}, asApprover)).status, 503);
+
+  // The approver's password opens only the approver's login, and the administrator's only the administrator's.
+  const store = memoryStore();
+  const both = await fixture(t, { store, approverPassword });
+  const page = await (await both.request('/auth/login')).text();
+  assert.match(page, /승인권자 비밀번호/);
+  assert.equal((await (await both.request('/auth/session')).json()).approverConfigured, true);
+  assert.equal(page.includes(approverPassword), false);
+  assert.equal((await both.login(approverPassword)).status, 401, 'the approver\'s password is not an administrator\'s');
+  assert.equal((await both.login(password, {}, asApprover)).status, 401, 'the administrator\'s password is not an approver\'s');
+  const made = await both.login(approverPassword, {}, asApprover);
+  assert.equal(made.status, 303);
+  const headers = { cookie: made.headers.get('set-cookie').split(';')[0], origin: both.origin };
+  assert.deepEqual((await (await both.request('/api/v1/mailboxes', { headers })).json()).actor, { email: 'inbox-approver@replit.local', role: 'viewer', canApprove: true });
+  assert.equal((await both.request('/sample.jpg', { headers })).status, 200, 'an approver reads what an administrator reads');
+
+  // Another instance with the same two passwords knows the session; a changed approver password ends it, and only it.
+  const other = await fixture(t, { store, approverPassword });
+  assert.equal((await other.request('/api/v1/mailboxes', { headers })).status, 200);
+  const administrator = { cookie: (await other.login()).headers.get('set-cookie').split(';')[0], origin: other.origin };
+  const rotated = await fixture(t, { store, approverPassword: `${approverPassword}x` });
+  assert.equal((await rotated.request('/api/v1/mailboxes', { headers })).status, 401);
+  assert.equal((await rotated.request('/api/v1/mailboxes', { headers: administrator })).status, 200);
+
+  // A second password that is the administrator's own, too short, or without an administrator, is no second login.
+  for (const options of [{ approverPassword: password }, { approverPassword: 'short' }, { password: '', approverPassword }]) {
+    const refused = await fixture(t, options);
+    assert.equal((await (await refused.request('/auth/session')).json()).approverConfigured, false, JSON.stringify(Object.keys(options)));
+    assert.equal((await refused.login('irrelevant-long-password-value', {}, asApprover)).status, 503);
+  }
 });

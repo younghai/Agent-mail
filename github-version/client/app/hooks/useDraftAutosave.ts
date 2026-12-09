@@ -122,5 +122,36 @@ export function useDraftAutosave(
 		payload.body,
 	]);
 
+	// The debounce is the last line of defence, not the only one: a refresh or a
+	// tab closed within the last second still writes the snapshot it holds.
+	useEffect(() => {
+		if (!enabled || !mailboxId || typeof window === "undefined") return;
+		const flush = () => {
+			if (isEmptyPayload(payload)) return;
+			try {
+				const snapshot: StoredSnapshot = { ...payload, savedAt: Date.now() };
+				window.localStorage.setItem(storageKey(mailboxId, draftId), JSON.stringify(snapshot));
+			} catch {
+				// ignore quota / disabled storage
+			}
+		};
+		const onVisibility = () => { if (document.visibilityState === "hidden") flush(); };
+		window.addEventListener("pagehide", flush);
+		document.addEventListener("visibilitychange", onVisibility);
+		return () => {
+			window.removeEventListener("pagehide", flush);
+			document.removeEventListener("visibilitychange", onVisibility);
+		};
+	}, [
+		enabled,
+		mailboxId,
+		draftId,
+		payload.to,
+		payload.cc,
+		payload.bcc,
+		payload.subject,
+		payload.body,
+	]);
+
 	return status;
 }

@@ -26,6 +26,7 @@ import { useCreateFolder, useFolders } from "~/queries/folders";
 import { useMailbox } from "~/queries/mailboxes";
 import { useUIStore } from "~/hooks/useUIStore";
 import { useMailboxParams } from "~/hooks/useMailboxParams";
+import { useReadOnlyLogin } from "~/queries/pipeline";
 
 const FOLDER_ICONS: Record<string, React.ReactNode> = {
 	[Folders.INBOX]: <TrayIcon size={18} weight="regular" />,
@@ -94,6 +95,8 @@ export default function Sidebar() {
 	const { data: currentMailbox } = useMailbox(mailboxId);
 	const [isCreateFolderOpen, setIsCreateFolderOpen] = useState(false);
 	const [newFolderName, setNewFolderName] = useState("");
+	// The approver's login reads and decides: nothing that changes the mailbox is offered to it.
+	const readOnly = useReadOnlyLogin();
 
 	const customFolders = useMemo(
 		() =>
@@ -138,14 +141,14 @@ export default function Sidebar() {
 			<div className="px-4 pt-4 pb-1">
 				<button
 					type="button"
-					onClick={() => {
-						navigate("/");
-						closeSidebar();
-					}}
+						onClick={() => {
+							navigate("/?list=1");
+							closeSidebar();
+						}}
 					className="flex items-center gap-1.5 text-kumo-subtle text-sm hover:text-kumo-default transition-colors mb-2.5 cursor-pointer bg-transparent border-0 p-0"
 				>
 					<CaretLeftIcon size={14} />
-					<span>Mailboxes</span>
+						<span>사서함</span>
 				</button>
 				<div className="px-1">
 					<div className="text-base font-semibold text-kumo-default truncate">
@@ -158,17 +161,25 @@ export default function Sidebar() {
 			</div>
 
 			{/* Compose */}
-			<div className="px-3 py-3">
-				<Button
-					variant="primary"
-					icon={<PencilSimpleIcon size={16} />}
-					onClick={() => startCompose()}
-					className="w-full"
-				>
-					Compose
-				</Button>
-			</div>
+			{!readOnly && (
+				<div className="px-3 py-3">
+					<Button
+						variant="primary"
+						icon={<PencilSimpleIcon size={16} />}
+						onClick={() => startCompose()}
+						className="w-full"
+					>
+						Compose
+					</Button>
+				</div>
+			)}
 
+			{/* Which login this is: the one who reads and decides sees why nothing can be changed here. */}
+			{readOnly && (
+				<p className="mx-3 mb-3 rounded-lg bg-kumo-tint px-3 py-2 text-xs leading-5 text-kumo-default">
+					<span className="font-semibold">승인권자로 로그인됨</span> · 메일과 저장된 결과를 읽고 상신 건을 결정합니다. 편집과 상신은 관리자 로그인에서 합니다.
+				</p>
+			)}
 			{/* Navigation */}
 			<nav className="flex-1 overflow-y-auto px-2 space-y-0.5">
 				{SYSTEM_FOLDER_LINKS.map((folder) => (
@@ -183,14 +194,16 @@ export default function Sidebar() {
 				))}
 
 				{/* Inbox Zero mode */}
-				<div className="pt-2">
-					<FolderLink
-						to={`/mailbox/${mailboxSlug}/inbox-zero`}
-						icon={<CheckCircleIcon size={18} weight="regular" />}
-						label="Inbox Zero"
-						onClick={handleNavClick}
-					/>
-				</div>
+				{!readOnly && (
+					<div className="pt-2">
+						<FolderLink
+							to={`/mailbox/${mailboxSlug}/inbox-zero`}
+							icon={<CheckCircleIcon size={18} weight="regular" />}
+							label="Inbox Zero"
+							onClick={handleNavClick}
+						/>
+					</div>
+				)}
 
 				{/* Custom folders */}
 				{customFolders.length > 0 && (
@@ -199,16 +212,18 @@ export default function Sidebar() {
 							<span className="text-xs uppercase tracking-wider font-semibold text-kumo-subtle">
 								Folders
 							</span>
-							<Tooltip content="New folder" asChild>
-								<Button
-									variant="ghost"
-									shape="square"
-									size="sm"
-									icon={<PlusIcon size={16} />}
-									onClick={() => setIsCreateFolderOpen(true)}
-									aria-label="Create new folder"
-								/>
-							</Tooltip>
+							{!readOnly && (
+								<Tooltip content="New folder" asChild>
+									<Button
+										variant="ghost"
+										shape="square"
+										size="sm"
+										icon={<PlusIcon size={16} />}
+										onClick={() => setIsCreateFolderOpen(true)}
+										aria-label="Create new folder"
+									/>
+								</Tooltip>
+							)}
 						</div>
 						{customFolders.map((folder) => (
 							<FolderLink
@@ -230,16 +245,18 @@ export default function Sidebar() {
 							<span className="text-xs uppercase tracking-wider font-semibold text-kumo-subtle">
 								Folders
 							</span>
-							<Tooltip content="New folder" asChild>
-								<Button
-									variant="ghost"
-									shape="square"
-									size="sm"
-									icon={<PlusIcon size={16} />}
-									onClick={() => setIsCreateFolderOpen(true)}
-									aria-label="Create new folder"
-								/>
-							</Tooltip>
+							{!readOnly && (
+								<Tooltip content="New folder" asChild>
+									<Button
+										variant="ghost"
+										shape="square"
+										size="sm"
+										icon={<PlusIcon size={16} />}
+										onClick={() => setIsCreateFolderOpen(true)}
+										aria-label="Create new folder"
+									/>
+								</Tooltip>
+							)}
 						</div>
 					</div>
 				)}

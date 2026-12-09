@@ -8,6 +8,7 @@ import { Link as RouterLink, useNavigate } from "react-router";
 import { useMailboxParams } from "~/hooks/useMailboxParams";
 import { ADMIN_TOKENS } from "~/admin/designTokens";
 import { adminPageFill } from "~/admin/pageFrame";
+import { conversationUrl } from "~/lib/utils";
 import { useSlaMetrics, type SlaWindow } from "~/queries/sla";
 import { useUIStore } from "~/hooks/useUIStore";
 
@@ -159,7 +160,7 @@ function OverdueList({ items, onSelect }: { items: Array<{ id: string; subject: 
 							</div>
 						</div>
 						<div className="shrink-0 rounded-full px-2.5 py-0.5 text-xs font-medium" style={{ background: "#fef2f2", color: "#991b1b" }}>
-							{item.age_hours.toFixed(1)}h overdue
+								{Number(item.age_hours).toFixed(1)}h overdue
 						</div>
 					</div>
 				</button>
@@ -171,16 +172,19 @@ function OverdueList({ items, onSelect }: { items: Array<{ id: string; subject: 
 export default function SlaDashboardRoute() {
 	const { mailboxId, mailboxSlug } = useMailboxParams();
 	const navigate = useNavigate();
-	const { selectEmail, closeSidebar } = useUIStore();
+	const { closeSidebar } = useUIStore();
 	const [window, setWindow] = useState<SlaWindow>("7d");
 	const adminBase = mailboxSlug ? `/mailbox/${mailboxSlug}/admin` : "/admin";
 
-	const { data: metrics, isLoading } = useSlaMetrics(mailboxId, window);
+		const { data: metrics, isLoading, isError, refetch } = useSlaMetrics(mailboxId, window);
+		const unknownResponse = metrics?.sentIndexed === 0;
+		const responseTime = (hours: number | undefined) => (!metrics || unknownResponse ? "—" : `${hours}h`);
 
 	const handleOverdueSelect = (emailId: string) => {
-		selectEmail(emailId);
+		// The list closes the panel on arrival and reopens only the conversation
+		// its address names; selecting before navigating was lost.
 		closeSidebar();
-		navigate(`/mailbox/${mailboxSlug}/emails/inbox`);
+		navigate(conversationUrl(mailboxId!, emailId));
 	};
 
 	return (
@@ -213,7 +217,13 @@ export default function SlaDashboardRoute() {
 				</div>
 			</header>
 
-			<main className="mx-auto max-w-7xl space-y-6 px-4 py-6 md:px-6">
+				<main className="mx-auto max-w-7xl space-y-6 px-4 py-6 md:px-6">
+					{isError && (
+						<div className="flex items-center justify-between gap-3 rounded-xl border border-kumo-line bg-kumo-base px-4 py-3 text-sm">
+							<span>응답 시간 수치를 불러오지 못했습니다.</span>
+							<button type="button" className="min-h-6 cursor-pointer border-0 bg-transparent font-medium text-kumo-brand" onClick={() => { void refetch(); }}>다시 시도</button>
+						</div>
+					)}
 				{/* KPI cards */}
 				<section className="grid gap-4 grid-cols-2 md:grid-cols-4">
 					<StatCard
@@ -221,18 +231,19 @@ export default function SlaDashboardRoute() {
 						value={metrics?.totalReplied ?? "—"}
 						detail={metrics ? `of ${metrics.totalReceived} received` : undefined}
 					/>
-					<StatCard
-						label="Avg response"
-						value={metrics ? `${metrics.avgResponseHours}h` : "—"}
-					/>
-					<StatCard
-						label="P50 response"
-						value={metrics ? `${metrics.p50ResponseHours}h` : "—"}
-					/>
-					<StatCard
-						label="P90 response"
-						value={metrics ? `${metrics.p90ResponseHours}h` : "—"}
-					/>
+						<StatCard
+							label="Avg response"
+							value={responseTime(metrics?.avgResponseHours)}
+							detail={unknownResponse ? "보낸 메일이 없어 계산하지 않습니다" : undefined}
+						/>
+						<StatCard
+							label="P50 response"
+							value={responseTime(metrics?.p50ResponseHours)}
+						/>
+						<StatCard
+							label="P90 response"
+							value={responseTime(metrics?.p90ResponseHours)}
+						/>
 				</section>
 
 				{/* Trend + Overdue layout */}

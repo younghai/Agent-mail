@@ -120,7 +120,9 @@ export function readEmail(body, field, options = {}) {
 }
 
 export function getBoundedPagination(page, limit, maxLimit = 100) {
-  const parsedPage = Math.max(parseInt(page, 10) || 1, 1);
+  // A deep offset is a request to scan every row before it; the list is not
+  // meant to be paged that far.
+  const parsedPage = Math.min(Math.max(parseInt(page, 10) || 1, 1), 10_000);
   const parsedLimit = Math.min(Math.max(parseInt(limit, 10) || 20, 1), maxLimit);
   return { page: parsedPage, offset: (parsedPage - 1) * parsedLimit, limit: parsedLimit };
 }

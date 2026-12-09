@@ -48,6 +48,14 @@ export interface Email {
 	email_references?: string | null;
 	message_id?: string | null;
 	raw_headers?: string | null;
+	/** "graph" for mail read from Outlook, absent for mail stored by this server. */
+	provider?: string;
+	/** The message's own id at Microsoft, for mail read from Outlook. */
+	provider_message_id?: string | null;
+	/** The name the sender gave, as the mail lists it. */
+	sender_name?: string | null;
+	/** Microsoft lists the message with attachments. The files are read from Microsoft when asked for. */
+	has_attachments?: boolean;
 	attachments?: Attachment[];
 	snippet?: string | null;
 	citations_json?: string | null;
@@ -117,6 +125,11 @@ export interface AdminTask {
 	completion: number;
 	mailboxId?: string;
 	requestEmailId?: string;
+	/** The conversation a request card was made from, for mail read from Outlook. */
+	requestThreadId?: string;
+	/** The card a to-do sits under, and the category of a request. */
+	parentId?: string;
+	category?: string;
 	issue?: string;
 	notes?: string;
 	createdAt: string;

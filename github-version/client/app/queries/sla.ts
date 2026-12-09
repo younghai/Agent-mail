@@ -17,7 +17,9 @@ export interface SlaMetrics {
 	avgResponseHours: number;
 	p50ResponseHours: number;
 	p90ResponseHours: number;
-	overdue: Array<{ id: string; subject: string; sender: string; age_hours: number }>;
+		overdue: Array<{ id: string; subject: string; sender: string; age_hours: number }>;
+		/** How many messages this mailbox itself sent. Zero means a response time cannot be known. */
+		sentIndexed?: number;
 	trend: Array<{ date: string; received: number; replied: number; avgHours: number }>;
 }
 

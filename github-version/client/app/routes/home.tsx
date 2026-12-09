@@ -15,7 +15,7 @@ import {
 import { EnvelopeIcon, PlusIcon, TrashIcon } from "@phosphor-icons/react";
 import { useQuery } from "@tanstack/react-query";
 import { type FormEvent, useEffect, useRef, useState } from "react";
-import { Link as RouterLink, Navigate, redirect } from "react-router";
+import { Link as RouterLink, Navigate, redirect, useSearchParams } from "react-router";
 import api from "~/services/api";
 import { encodeMailboxSlug } from "~/lib/mailbox-slug";
 import {
@@ -58,8 +58,10 @@ function readMailboxes(payload: MailboxListResponse) {
 	return Array.isArray(payload.data) ? payload.data : [];
 }
 
-export async function clientLoader() {
-	try {
+export async function clientLoader({ request }: { request: Request }) {
+		// The sidebar's 사서함 control asks for the list. Signing in still lands on the first mailbox.
+		if (new URL(request.url).searchParams.get("list") === "1") return null;
+		try {
 		const baseUrl = typeof window === "undefined" ? import.meta.env.VITE_API_BASE_URL || "http://localhost:5174" : "";
 const localServiceToken = import.meta.env.VITE_LOCAL_SERVICE_TOKEN || "";
 		const headers = localServiceToken
@@ -81,13 +83,16 @@ const localServiceToken = import.meta.env.VITE_LOCAL_SERVICE_TOKEN || "";
 export default function HomeRoute() {
 	const toastManager = useKumoToastManager();
 	const { data: mailboxes = [], refetch: refetchMailboxes, isFetched: mailboxesFetched } = useMailboxes();
+		const listing = useSearchParams()[0].get("list") === "1";
 	const createMailbox = useCreateMailbox();
 	const deleteMailbox = useDeleteMailbox();
 
-	const { data: configData } = useQuery({
+	const { data: configData, isError: configError, refetch: refetchConfig } = useQuery({
 		queryKey: queryKeys.config,
 		queryFn: () => api.getConfig(),
 		staleTime: Infinity, // config rarely changes
+		// A failed config is an error state, not an endless loader.
+		retry: 1,
 	});
 
 	const domains = configData?.domains ?? [];
@@ -133,7 +138,9 @@ export default function HomeRoute() {
 		Promise.all(
 			toCreate.map((addr) => {
 				const localPart = addr.split("@")[0] || addr;
-				return api.createMailbox(addr, localPart).catch(() => {});
+				return api.createMailbox(addr, localPart).catch(() => {
+					toastManager.add({ title: `사서함을 만들지 못했습니다: ${addr}`, variant: "error" });
+				});
 			}),
 		).then(() => { if (!cancelled) refetchMailboxes(); });
 		return () => { cancelled = true; };
@@ -187,10 +194,10 @@ export default function HomeRoute() {
 			}))
 		: mailboxes;
 
-	const isLoading = !configData;
+	const isLoading = !configData && !configError;
 
 	// Auto-redirect to inbox when exactly one mailbox exists
-	if (!isLoading && mailboxesFetched && accounts.length === 1) {
+		if (!listing && !isLoading && mailboxesFetched && accounts.length === 1) {
 		const [account] = accounts;
 		if (account) {
 			return <Navigate to={mailboxInboxPath(account.id)} replace />;
@@ -202,7 +209,7 @@ export default function HomeRoute() {
 			<div className="mx-auto max-w-2xl px-4 py-8 md:px-6 md:py-16">
 				<div className="mb-8">
 					<div className="flex items-center justify-between">
-						<h1 className="text-2xl font-bold text-kumo-default">Mailboxes</h1>
+							<h1 className="text-2xl font-bold text-kumo-default">사서함</h1>
 						<div className="flex items-center gap-2">
 							<RouterLink
 								to="/admin"
@@ -228,7 +235,13 @@ export default function HomeRoute() {
 					)}
 				</div>
 
-				{isLoading ? (
+				{configError && accounts.length === 0 ? (
+					<div className="rounded-xl border border-kumo-line bg-kumo-base p-8 text-center">
+						<h2 className="text-base font-semibold text-kumo-default">설정을 불러오지 못했습니다</h2>
+						<p className="mt-1 text-sm text-kumo-subtle">연결을 확인한 뒤 다시 시도해 주세요.</p>
+						<Button variant="primary" size="sm" className="mt-4" onClick={() => { void refetchConfig(); }}>다시 시도</Button>
+					</div>
+				) : isLoading ? (
 					<div className="flex justify-center py-20">
 						<Loader size="lg" />
 					</div>

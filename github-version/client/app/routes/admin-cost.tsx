@@ -222,19 +222,19 @@ export default function AdminCostRoute() {
 	const adminBase = mailboxSlug ? `/mailbox/${mailboxSlug}/admin` : "/admin";
 	const backLabel = "Admin";
 
-	const { data: daily, isLoading: dailyLoading } = useQuery({
+	const { data: daily, isLoading: dailyLoading, isError: dailyError, refetch: refetchDaily } = useQuery({
 		queryKey: ["admin", "cost", "daily"],
 		queryFn: () => api.getAdminCostDaily(30),
 		refetchInterval: 60_000,
 	});
 
-	const { data: monthly, isLoading: monthlyLoading } = useQuery({
+	const { data: monthly, isLoading: monthlyLoading, isError: monthlyError, refetch: refetchMonthly } = useQuery({
 		queryKey: ["admin", "cost", "monthly"],
 		queryFn: () => api.getAdminCostMonthly(6),
 		refetchInterval: 60_000,
 	});
 
-	const { data: models, isLoading: modelsLoading } = useQuery({
+	const { data: models, isLoading: modelsLoading, isError: modelsError, refetch: refetchModels } = useQuery({
 		queryKey: ["admin", "cost", "models"],
 		queryFn: () => api.getAdminCostModels(7),
 		refetchInterval: 60_000,
@@ -252,6 +252,8 @@ export default function AdminCostRoute() {
 	const totalCalls = modelsData.reduce((s, r) => s + r.count, 0);
 
 	const isLoading = dailyLoading || monthlyLoading || modelsLoading;
+	// A failed read is not a free day: say so instead of drawing $0.00 as fact.
+	const loadError = dailyError || monthlyError || modelsError;
 
 	return (
 		<div className={`${adminPageFill(mailboxSlug)} overflow-y-auto text-kumo-default`} style={{ background: ADMIN_TOKENS.surface }}>
@@ -281,6 +283,12 @@ export default function AdminCostRoute() {
 			</header>
 
 			<main className="mx-auto max-w-7xl space-y-6 px-4 py-6 md:px-6">
+				{loadError && (
+					<div className="flex items-center justify-between gap-3 rounded-xl border border-kumo-line bg-kumo-base px-4 py-3 text-sm">
+						<span>비용 데이터를 불러오지 못했습니다. 아래 수치는 이번 조회에서 확인된 값이 아닙니다.</span>
+						<button type="button" className="min-h-6 cursor-pointer border-0 bg-transparent font-medium text-kumo-brand" onClick={() => { void refetchDaily(); void refetchMonthly(); void refetchModels(); }}>다시 시도</button>
+					</div>
+				)}
 				{/* Summary stat cards */}
 				<section className="grid gap-4 md:grid-cols-3">
 					<StatCard

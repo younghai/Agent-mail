@@ -2,7 +2,7 @@ const escapeHtml = (s) => String(s).replace(/[&<>"']/g, c => ({
   '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
 }[c]));
 
-export function loginPage({ configured, message = '', logout = false }) {
+export function loginPage({ configured, approver = false, message = '', logout = false }) {
   const title = logout ? '로그아웃' : 'Agentic Inbox';
   return `<!doctype html><html lang="ko"><head><meta charset="UTF-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
@@ -19,5 +19,6 @@ ${logout ? '<p>현재 기기의 Inbox 세션을 종료합니다.</p><form action
 <p>메일과 캠페인 초안에 접근하려면 관리자 비밀번호를 입력하세요.</p>
 ${message ? `<p class="message" role="alert">${escapeHtml(message)}</p>` : ''}
 ${configured ? '<form action="/auth/login" method="post"><label for="password">관리자 비밀번호</label><input id="password" name="password" type="password" autocomplete="current-password" required maxlength="1024"><button type="submit">로그인</button></form>' : '<p class="message" role="status">관리자 로그인 설정이 필요합니다. 프로젝트 Secrets에 16자 이상의 <code>INBOX_ADMIN_PASSWORD</code>를 추가한 후 다시 게시하세요. 설정 전에는 메일 접근이 차단됩니다.</p>'}`}
+${approver ? '<hr style="border:0;border-top:1px solid #e2e6eb;margin:28px 0 4px"><form action="/auth/login" method="post"><input type="hidden" name="as" value="approver"><label for="approver-password">승인권자 비밀번호</label><input id="approver-password" name="password" type="password" autocomplete="current-password" required maxlength="1024"><button type="submit">승인권자로 로그인</button></form><p style="font-size:13px">승인권자는 메일과 저장된 결과를 읽고 상신 건을 승인·반려합니다. 편집과 상신은 할 수 없습니다.</p>' : ''}
 </main></body></html>`;
 }

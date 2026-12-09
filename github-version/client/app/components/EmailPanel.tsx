@@ -13,6 +13,7 @@ import EmailPanelDialogs from "~/components/email-panel/EmailPanelDialogs";
 import EmailPanelHeader from "~/components/email-panel/EmailPanelHeader";
 import EmailPanelToolbar from "~/components/email-panel/EmailPanelToolbar";
 import CampaignActions from "~/components/email-panel/CampaignActions";
+import RequestSteps from "~/components/request-steps/RequestSteps";
 import { findDemo } from "../../shared/campaign-demo.js";
 import SingleMessageView from "~/components/email-panel/SingleMessageView";
 import ThreadMessage from "~/components/email-panel/ThreadMessage";
@@ -23,6 +24,7 @@ import { useFolders } from "~/queries/folders";
 import { useMailbox } from "~/queries/mailboxes";
 import { useCustomerSegments } from "~/queries/segments";
 import { useUIStore } from "~/hooks/useUIStore";
+import { useReadOnlyLogin } from "~/queries/pipeline";
 import { ADMIN_TOKENS } from "~/admin/designTokens";
 import { capabilities } from "~/lib/capabilities";
 import type { Email, Folder, Mailbox } from "~/types";
@@ -33,6 +35,21 @@ function EmailPanelSkeleton() {
 			<div className="h-5 w-2/3 rounded bg-kumo-fill" />
 			<div className="flex items-center gap-3"><div className="w-10 h-10 rounded-full bg-kumo-fill" /><div className="space-y-2 flex-1"><div className="h-3 w-40 rounded bg-kumo-fill" /><div className="h-2.5 w-24 rounded bg-kumo-fill" /></div></div>
 			<div className="space-y-2 pt-4"><div className="h-2.5 w-full rounded bg-kumo-fill" /><div className="h-2.5 w-5/6 rounded bg-kumo-fill" /><div className="h-2.5 w-4/6 rounded bg-kumo-fill" /><div className="h-2.5 w-3/4 rounded bg-kumo-fill" /></div>
+		</div>
+	);
+}
+
+function EmailPanelError({ onRetry, onClose }: { onRetry?: () => void; onClose: () => void }) {
+	return (
+		<div className="flex flex-col items-center justify-center px-6 py-20 text-center">
+			<h3 className="mb-1.5 text-base font-semibold text-kumo-default">메일을 열지 못했습니다</h3>
+			<p className="mb-5 max-w-xs text-sm text-kumo-subtle">
+				삭제되었거나 연결이 끊겼을 수 있습니다. 다시 시도해 주세요.
+			</p>
+			<div className="flex gap-2">
+				{onRetry && <Button variant="primary" size="sm" onClick={onRetry}>다시 시도</Button>}
+				<Button variant="secondary" size="sm" onClick={onClose}>목록으로</Button>
+			</div>
 		</div>
 	);
 }
@@ -324,7 +341,11 @@ function EmailAgentActionBar({
 export default function EmailPanel({ emailId }: { emailId: string }) {
 	const { folder } = useParams<{ folder: string }>();
 	const { mailboxId } = useMailboxParams();
-	const { data: email } = useEmail(mailboxId, emailId) as { data?: Email };
+	const { data: email, isError: emailFailed, refetch: refetchEmail } = useEmail(mailboxId, emailId) as {
+		data?: Email;
+		isError?: boolean;
+		refetch?: () => void;
+	};
 	const { data: threadRepliesRaw } = useThreadReplies(mailboxId, email?.thread_id) as {
 		data?: Email[];
 	};
@@ -351,12 +372,15 @@ export default function EmailPanel({ emailId }: { emailId: string }) {
 	} = useUIStore();
 	const toastManager = useKumoToastManager();
 	const queryClient = useQueryClient();
+	const readOnly = useReadOnlyLogin();
 	const [isSending, setIsSending] = useState(false);
 	const [isCreatingTask, setIsCreatingTask] = useState(false);
 	const [isAiDrafting, setIsAiDrafting] = useState(false);
 	const [sourceViewEmail, setSourceViewEmail] = useState<Email | null>(null);
 	const [expandedMessages, setExpandedMessages] = useState<Set<string>>(new Set());
 	const [previewImage, setPreviewImage] = useState<{ url: string; filename: string } | null>(null);
+	// The message a card's citation last jumped to, shown highlighted for a moment.
+	const [flash, setFlash] = useState<string | null>(null);
 	const agentResultsRef = useRef<HTMLDivElement>(null);
 	const isDraftFolder = folder === Folders.DRAFT;
 
@@ -401,11 +425,12 @@ else if (allMessages.length > 1) setExpandedMessages(new Set([allMessages[0].id]
 
 	const moveToFolders = useMemo(() => { const cur = folder || email?.folder_id; return folders.filter((f) => f.id !== cur); }, [folders, folder, email?.folder_id]);
 
+	if (emailFailed) return <EmailPanelError onRetry={refetchEmail} onClose={closePanel} />;
 	if (!email) return <EmailPanelSkeleton />;
 
-	const toggleStar = () => { if (mailboxId) updateEmail.mutate({ mailboxId, id: email.id, data: { starred: !email.starred } }); };
-	const handleMove = (folderId: string) => { if (mailboxId) { moveEmailMut.mutate({ mailboxId, id: email.id, folderId }); closePanel(); } };
-	const handleDelete = () => { if (mailboxId) { if (!window.confirm("Are you sure you want to delete this email?")) return; deleteEmailMut.mutate({ mailboxId, id: email.id }); closePanel(); } };
+	const toggleStar = () => { if (!readOnly && mailboxId) updateEmail.mutate({ mailboxId, id: email.id, data: { starred: !email.starred } }); };
+	const handleMove = (folderId: string) => { if (!readOnly && mailboxId) { moveEmailMut.mutate({ mailboxId, id: email.id, folderId }); closePanel(); } };
+		const handleDelete = () => { if (readOnly || !mailboxId) return; if (!window.confirm("이 메일을 삭제할까요? 삭제한 메일은 되살릴 수 없습니다.")) return; deleteEmailMut.mutate({ mailboxId, id: email.id }); closePanel(); };
 
 	const handleEditDraft = (draftMsg?: Email) => {
 		const target = draftMsg || email;
@@ -516,6 +541,19 @@ else if (allMessages.length > 1) setExpandedMessages(new Set([allMessages[0].id]
 	const hasThread = allMessages.length > 1;
 	const draftCount = draftMessageIds.size;
 	const isDemo = Boolean(findDemo(email));
+	// Mail read from Outlook is worked on by the four steps of its conversation; the agent menu is for the rest.
+	const isOutlook = capabilities.requestPipeline && email.provider === "graph";
+	const anchorOf = (message: Email) => (message.provider_message_id ? `message-${message.provider_message_id}` : undefined);
+
+	// Shows the message a card cites: opened if it was folded, scrolled to, and marked for a moment.
+	const jumpTo = (providerMessageId: string) => {
+		const message = allMessages.find((item) => item.provider_message_id === providerMessageId);
+		if (!message) return;
+		setExpandedMessages((previous) => new Set([...previous, message.id]));
+		setFlash(message.id);
+		window.setTimeout(() => setFlash((current) => (current === message.id ? null : current)), 2500);
+		window.requestAnimationFrame(() => document.getElementById(`message-${providerMessageId}`)?.scrollIntoView({ behavior: "smooth", block: "start" }));
+	};
 
 	return (
 		<div className="flex min-h-0 min-w-0 flex-col h-full [&>div:first-child]:flex-wrap md:[&>div:first-child]:flex-nowrap">
@@ -524,6 +562,7 @@ else if (allMessages.length > 1) setExpandedMessages(new Set([allMessages[0].id]
 				mailboxId={mailboxId}
 				isDraftFolder={isDraftFolder}
 				isSending={isSending}
+				readOnly={readOnly}
 				moveToFolders={moveToFolders}
 				agentPlacement={agentResultPlacement}
 				onBack={closePanel}
@@ -555,7 +594,7 @@ else if (allMessages.length > 1) setExpandedMessages(new Set([allMessages[0].id]
 				onSetAgentPlacement={setAgentResultPlacement}
 			/>
 
-			{!isDemo && <EmailAgentActionBar
+			{!isDemo && !isOutlook && <EmailAgentActionBar
 				subject={email.subject}
 				messageCount={allMessages.length}
 				draftCount={draftCount}
@@ -574,14 +613,27 @@ else if (allMessages.length > 1) setExpandedMessages(new Set([allMessages[0].id]
 				showThreadCount={hasThread}
 			/>
 
+
 			<div className="min-h-0 flex-1 overflow-y-auto">
 				{isDemo && mailboxId && <CampaignActions key={email.id} mailboxId={mailboxId} emailId={email.id} threadId={email.thread_id} />}
+				{isOutlook && email.thread_id && (
+					<RequestSteps
+						key={email.thread_id}
+						mailboxId={mailboxId ?? ""}
+						mailboxEmail={currentMailbox?.email}
+						threadId={email.thread_id}
+						lastReceived={lastReceivedMessage}
+						onJump={jumpTo}
+					/>
+				)}
 				{hasThread ? (
 					allMessages.map((msg, idx) => {
 						const isDraft = draftMessageIds.has(msg.id);
 						return (
 							<ThreadMessage
 								key={msg.id}
+								anchorId={anchorOf(msg)}
+								highlighted={flash === msg.id}
 								email={msg}
 								mailboxId={mailboxId}
 								mailboxEmail={currentMailbox?.email}
@@ -591,9 +643,9 @@ else if (allMessages.length > 1) setExpandedMessages(new Set([allMessages[0].id]
 								isSending={isDraft ? isSending : false}
 								isExpanded={expandedMessages.has(msg.id)}
 								onToggleExpand={() => toggleExpand(msg.id)}
-								onSendDraft={isDraft ? () => handleSendDraft(msg) : undefined}
-								onEditDraft={isDraft ? () => handleEditDraft(msg) : undefined}
-								onDeleteDraft={isDraft ? () => handleDeleteDraft(msg) : undefined}
+								onSendDraft={isDraft && !readOnly ? () => handleSendDraft(msg) : undefined}
+								onEditDraft={isDraft && !readOnly ? () => handleEditDraft(msg) : undefined}
+								onDeleteDraft={isDraft && !readOnly ? () => handleDeleteDraft(msg) : undefined}
 								onViewSource={() => setSourceViewEmail(msg)}
 								onPreviewImage={(url, filename) =>
 									setPreviewImage({ url, filename })
@@ -603,6 +655,8 @@ else if (allMessages.length > 1) setExpandedMessages(new Set([allMessages[0].id]
 					})
 				) : (
 					<SingleMessageView
+						anchorId={anchorOf(email)}
+						highlighted={flash === email.id}
 						email={email}
 						mailboxId={mailboxId}
 						segment={email.sender !== currentMailbox?.email ? segmentMap.get(email.sender) : undefined}
@@ -611,7 +665,7 @@ else if (allMessages.length > 1) setExpandedMessages(new Set([allMessages[0].id]
 						}
 					/>
 				)}
-				{!isDemo && agentResultPlacement === "below" && (
+				{!isDemo && !isOutlook && agentResultPlacement === "below" && (
 					<div ref={agentResultsRef}>
 						<EmailAgentResults
 							email={email}

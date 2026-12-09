@@ -13,6 +13,7 @@ import {
 } from "@phosphor-icons/react";
 import EmailAttachmentList from "~/components/EmailAttachmentList";
 import EmailIframe from "~/components/EmailIframe";
+import OutlookAttachments from "~/components/email-panel/OutlookAttachments";
 import SegmentBadge from "~/components/SegmentBadge";
 import { capabilities } from "~/lib/capabilities";
 import {
@@ -39,6 +40,10 @@ interface ThreadMessageProps {
 	onDeleteDraft?: () => void;
 	onViewSource?: () => void;
 	onPreviewImage?: (url: string, filename: string) => void;
+	/** Where a card's citation jumps to. */
+	anchorId?: string;
+	/** Shown for a moment after a jump. */
+	highlighted?: boolean;
 }
 
 function Avatar({ isDraft, isSelf, sender }: { isDraft?: boolean; isSelf: boolean; sender: string }) {
@@ -72,14 +77,16 @@ export default function ThreadMessage({
 	onDeleteDraft,
 	onViewSource,
 	onPreviewImage,
+	anchorId,
+	highlighted,
 }: ThreadMessageProps) {
 	const isSelf = email.sender === mailboxEmail;
-	const containerClassName = `${!isLast ? "border-b border-kumo-line" : ""} ${isDraft ? "border-l-2 border-l-kumo-warning bg-kumo-warning/[0.02]" : ""}`;
-	const senderLabel = isDraft ? "Draft reply" : isSelf ? "You" : email.sender;
+	const containerClassName = `${!isLast ? "border-b border-kumo-line" : ""} ${isDraft ? "border-l-2 border-l-kumo-warning bg-kumo-warning/[0.02]" : ""} transition-colors duration-700 ${highlighted ? "bg-kumo-tint" : ""}`;
+	const senderLabel = isDraft ? "Draft reply" : isSelf ? "You" : email.sender_name || email.sender;
 
 	if (!isExpanded) {
 		return (
-			<div className={containerClassName}>
+			<div id={anchorId} className={`scroll-mt-2 ${containerClassName}`}>
 				<button
 					type="button"
 					onClick={onToggleExpand}
@@ -107,7 +114,7 @@ export default function ThreadMessage({
 	}
 
 	return (
-		<div className={`group/thread-msg ${containerClassName}`}>
+		<div id={anchorId} className={`group/thread-msg scroll-mt-2 ${containerClassName}`}>
 			<div className="px-4 py-4 md:px-6">
 				<div className="flex items-center justify-between gap-3 mb-3">
 					<div className="flex items-center gap-2.5 min-w-0">
@@ -221,6 +228,7 @@ export default function ThreadMessage({
 					onPreviewImage={onPreviewImage}
 					className="mt-3 md:ml-[42px]"
 				/>
+				<OutlookAttachments email={email} mailboxId={mailboxId} className="mt-3 md:ml-[42px]" />
 			</div>
 		</div>
 	);

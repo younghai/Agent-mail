@@ -93,6 +93,33 @@
 
 메일함 레이아웃 아래 페이지가 다시 화면 높이를 요구하면 테스트가 실패합니다. 측정값은 클라이언트 변경 로그(`github-version/client/docs/change-logs/2026-11-30-client-sidebar-operations-hub.md`)에 있습니다.
 
+### 2.4 2026-12-09 개정에서 고친 것
+
+2026-12-09에 저장소 전체(서비스 흐름·아키텍처·데이터 손실·UI/UX·사용자 불편)를 감사했습니다. 아래 결함은 고치기 전에 실제로 재현했고, 전체 기록은 `github-version/client/docs/change-logs/2026-12-09-quality-audit-fixes.md`에 있습니다.
+
+| 영역 | 2026-12-09 이전 | 2026-12-09 이후 |
+|---|---|---|
+| CI | 수신 계약 테스트가 고정된 12월 날짜를 써서 7일 읽기 창을 벗어나면 실패 | 픽스처 날짜를 실행 시점 기준으로 바꿔 전체 스위트 통과 |
+| 작업 메모 | 아무것도 입력하지 않고 저장하면 기존 메모가 지워짐 | 저장된 값 위에 초안을 쓰고, 바뀌기 전에는 저장 비활성 |
+| 작성창 | Escape·Discard가 확인 없이 답장을 닫고, 버린 새 작성이 다시 나타남 | 버리기 전 확인, 버리면 로컬 스냅샷 삭제, 답장·전달도 자동저장 |
+| 오류 상태 | 메일·Inbox Zero·비용 조회 실패가 로딩·성공·`$0.00`으로 보임 | 각각 오류 상태와 다시 시도, 타임아웃은 한국어 메시지 |
+| 승인권자 | 읽기 전용 로그인에도 답장·별표·삭제·초안 버튼이 보임 | 쓰기 버튼을 숨김(서버는 이미 거절) |
+| 검색 | 검색 화면에서 읽음 처리해도 행이 낡음, `folder:Inbox` 이름 매칭 실패 | 검색 캐시도 갱신, 폴더 이름은 저장된 표기로 비교 |
+| 레거시 승인 | `decided_by`를 요청 본문에서 받고 자기 승인 가능 | 행위자를 로그인에서 가져오고, 상신자 기록·자기 승인 거절 |
+| AI 단계 | 인수한 실행의 실패 정리가 다른 실행의 클레임을 삭제 가능 | 클레임을 행위자·시각으로 한정 |
+| Docker | 서버가 이미지에 없는 클라이언트 파일을 import | 서버가 복사본을 소유(드리프트 테스트), 이미지 기본 포트 5000 |
+| 마이그레이션 | "already exists"면 파일 전체를 적용된 것으로 간주, 드리프트된 repair 스크립트 포함 | `MIGRATION_BASELINE=true`일 때만 baseline, repair 삭제, `verify:schema` 추가 |
+| 로그인 | IP별 제한만, 두 자격증명이 같은 솔트 | 전역 시도 상한과 자격증명별 솔트 |
+
+**스키마 반영 절차(이 개정을 게시하기 전에 필요).** 운영 실행기는 DDL을 실행하지 않습니다. Replit Shell에서 운영 DB에 마이그레이션을 한 번 적용하고, 객체가 있는지 확인하세요.
+
+```bash
+pnpm --dir github-version/mail-server migrate
+DATABASE_URL='<운영 DATABASE_URL>' pnpm --dir github-version/mail-server verify:schema
+```
+
+`verify:schema`는 빠진 테이블·열의 이름을 출력하고 0이 아닌 코드로 끝납니다. 이미 테이블이 있는 DB를 의도적으로 채택할 때만 `MIGRATION_BASELINE=true`를 한 번 붙입니다. 없으면 중간에 실패한 마이그레이션이 조용히 넘어가지 않고 오류가 됩니다.
+
 ## 3. 폴더 구조
 
 ```text
@@ -111,7 +138,7 @@ agent-mail-replit/
 └── github-version/
     ├── client/                      # Inbox UI, 공유 캠페인 데이터, Cloudflare 소스
     ├── mail-server/                 # Express API, 인증, SQL, 테스트
-    │   ├── migrations/              # 001–007; 007 = 메일 1건당 요청 작업 1개
+    │   ├── migrations/              # 001–008; 008 = 요청 파이프라인
     │   └── tests/e2e/               # TEST_DATABASE_URL 대상으로 실제 서버를 띄움
     ├── ai-agent/                    # 기존 Python AI 소스; 운영에서는 기동 안 함
     ├── scripts/

@@ -3,7 +3,7 @@
 //     https://opensource.org/licenses/Apache-2.0
 
 import { useKumoToastManager } from "@cloudflare/kumo";
-import { type FormEvent, useEffect, useMemo, useRef, useState } from "react";
+import { type FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { capabilities } from "~/lib/capabilities";
 import {
 	buildQuotedReplyBlock,
@@ -170,7 +170,7 @@ function buildInitialComposeFields(
 
 export function useComposeForm(mailboxId?: string, _folder?: string) {
 	const toastManager = useKumoToastManager();
-	const { composeOptions, closePanel, closeCompose } = useUIStore();
+	const { composeOptions, closePanel, closeCompose, setComposeDirty } = useUIStore();
 	const { data: currentMailbox } = useMailbox(mailboxId);
 	const sendEmailMutation = useSendEmail();
 	const saveDraftMutation = useSaveDraft();
@@ -191,20 +191,26 @@ export function useComposeForm(mailboxId?: string, _folder?: string) {
 	const isDraftEdit = !!composeOptions.draftEmail;
 
 	const formTitle = useMemo(() => {
-		if (isDraftEdit) return "Edit Draft";
+		if (isDraftEdit) return composeOptions.title ?? "Edit Draft";
 		switch (composeOptions.mode) { case "reply": return "Reply"; case "reply-all": return "Reply All"; case "forward": return "Forward"; default: return "New Message"; }
 	}, [composeOptions.mode, isDraftEdit]);
 
 	const sigBlock = useMemo(() => getSignatureBlock(currentMailbox?.settings), [currentMailbox]);
 
-	// Autosave only applies to "new" compositions. Drafts and reply/forward
-	// flows have their own canonical source of truth (server / original email).
-	const isNewCompose = !composeOptions.draftEmail && !composeOptions.originalEmail;
-	const autosaveDraftId = composeOptions.draftEmail?.id;
+	// Autosave protects every composition except an edit of a stored draft,
+	// whose canonical copy is already on the server. A reply and a forward
+	// keep their own slot so that reopening the same one restores it.
+	const autosaveSlot = composeOptions.draftEmail
+		? null
+		: composeOptions.originalEmail
+			? `${composeOptions.mode}:${composeOptions.originalEmail.id}`
+			: "new";
 
 	// The server row this composer writes to: the draft being edited, or the one
 	// its first Save creates. Every later Save updates that row instead of adding one.
 	const draftIdRef = useRef<string | null>(null);
+	// The fields as last loaded or saved: what closing would lose is measured from here.
+	const [baseline, setBaseline] = useState<ComposeFormFields>(EMPTY_FIELDS);
 
 	useEffect(() => {
 		if (lastInitializedOptionsRef.current === composeOptions) return;
@@ -217,29 +223,57 @@ export function useComposeForm(mailboxId?: string, _folder?: string) {
 			sigBlock,
 		);
 
-		// For "new" composes, restore autosave snapshot if present.
+		// A new message, a reply or a forward restores the snapshot this
+		// composition last left behind. A draft edit reads the server copy.
 		const restored =
-			isNewCompose && mailboxId
-				? readAutosave(mailboxId, autosaveDraftId)
+			autosaveSlot && mailboxId
+				? readAutosave(mailboxId, autosaveSlot)
 				: null;
 
+		const applied = {
+			to: restored?.to ?? initialFields.to,
+			cc: restored?.cc ?? initialFields.cc,
+			bcc: restored?.bcc ?? initialFields.bcc,
+			showCcBcc: restored ? Boolean(restored.cc || restored.bcc) : initialFields.showCcBcc,
+			subject: restored?.subject ?? initialFields.subject,
+			body: restored?.body ?? initialFields.body,
+		};
+		setBaseline(applied);
 		setError(null);
-		setTo(restored?.to ?? initialFields.to);
-		setCc(restored?.cc ?? initialFields.cc);
-		setBcc(restored?.bcc ?? initialFields.bcc);
-		setShowCcBcc(
-			restored ? Boolean(restored.cc || restored.bcc) : initialFields.showCcBcc,
-		);
-		setSubject(restored?.subject ?? initialFields.subject);
-		setBody(restored?.body ?? initialFields.body);
-	}, [composeOptions, currentMailbox?.email, sigBlock, isNewCompose, mailboxId, autosaveDraftId]);
+		setTo(applied.to);
+		setCc(applied.cc);
+		setBcc(applied.bcc);
+		setShowCcBcc(applied.showCcBcc);
+		setSubject(applied.subject);
+		setBody(applied.body);
+	}, [composeOptions, currentMailbox?.email, sigBlock, autosaveSlot, mailboxId]);
 
 	const autosaveStatus = useDraftAutosave(
 		mailboxId,
-		autosaveDraftId,
+		autosaveSlot ?? undefined,
 		{ to, cc, bcc, subject, body },
-		isNewCompose,
+		Boolean(autosaveSlot),
 	);
+
+	// Dirty means the operator changed something that would be lost by closing.
+	const initial = baseline;
+	const isDirty = to !== initial.to || cc !== initial.cc || bcc !== initial.bcc
+		|| subject !== initial.subject || body !== initial.body;
+
+	useEffect(() => {
+		setComposeDirty(isDirty);
+		return () => setComposeDirty(false);
+	}, [isDirty, setComposeDirty]);
+
+	// Closing is a decision: unsaved work is confirmed, and the local snapshot
+	// of a discarded composition is removed so it does not come back later.
+	const requestClose = useCallback(() => {
+		if (isSending) return;
+		if (isDirty && !window.confirm("작성 중인 내용을 버릴까요? 저장하지 않은 내용은 사라집니다.")) return;
+		if (mailboxId && autosaveSlot) clearAutosave(mailboxId, autosaveSlot);
+		setComposeDirty(false);
+		closeCompose();
+	}, [isSending, isDirty, mailboxId, autosaveSlot, setComposeDirty, closeCompose]);
 
 	const handleSaveDraft = async () => {
 		if (!mailboxId || isSending) return; setIsSavingDraft(true); setError(null);
@@ -255,7 +289,9 @@ export function useComposeForm(mailboxId?: string, _folder?: string) {
 				draft_id: draftIdRef.current || undefined,
 			} });
 			draftIdRef.current = saved.id;
-			if (isNewCompose) clearAutosave(mailboxId, autosaveDraftId);
+			if (autosaveSlot) clearAutosave(mailboxId, autosaveSlot);
+			// Saved work is no longer unsaved; closing after this needs no warning.
+			setBaseline({ to, cc, bcc, showCcBcc, subject, body });
 			toastManager.add({ title: "Draft saved!" });
 		}
 		catch (err: unknown) {
@@ -292,12 +328,12 @@ export function useComposeForm(mailboxId?: string, _folder?: string) {
 			else if (mode === "forward" && originalId) await forwardMutation.mutateAsync({ mailboxId, emailId: originalId, email: emailData });
 			else await sendEmailMutation.mutateAsync({ mailboxId, email: emailData });
 			if (draftId) deleteEmailMutation.mutate({ mailboxId, id: draftId });
-			if (isNewCompose) clearAutosave(mailboxId, autosaveDraftId);
+			if (autosaveSlot) clearAutosave(mailboxId, autosaveSlot);
 			toastManager.add({ title: "Email sent!" });
 			onClose();
 		} catch (err: unknown) { const message = (err instanceof Error ? err.message : null) || "Failed to send email."; setError(message); toastManager.add({ title: message, variant: "error" }); }
 		finally { setIsSending(false); }
 	};
 
-	return { to, setTo, cc, setCc, bcc, setBcc, showCcBcc, setShowCcBcc, subject, setSubject, body, setBody, error, setError, isSavingDraft, isSending, formTitle, handleSaveDraft, handleSend, closeCompose, closePanel, autosaveStatus };
+	return { to, setTo, cc, setCc, bcc, setBcc, showCcBcc, setShowCcBcc, subject, setSubject, body, setBody, error, setError, isSavingDraft, isSending, formTitle, handleSaveDraft, handleSend, closeCompose, closePanel, autosaveStatus, isDirty, requestClose };
 }

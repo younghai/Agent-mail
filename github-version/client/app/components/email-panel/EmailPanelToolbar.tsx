@@ -29,6 +29,8 @@ interface EmailPanelToolbarProps {
 	mailboxId?: string;
 	isDraftFolder: boolean;
 	isSending: boolean;
+	/** The approver's login reads and decides; it changes nothing here. */
+	readOnly?: boolean;
 	moveToFolders: Folder[];
 	lastReceivedMessage?: Email;
 	agentPlacement: AgentResultPlacement;
@@ -51,6 +53,7 @@ export default function EmailPanelToolbar({
 	mailboxId,
 	isDraftFolder,
 	isSending,
+	readOnly = false,
 	moveToFolders,
 	agentPlacement,
 	onBack,
@@ -78,7 +81,7 @@ export default function EmailPanelToolbar({
 				className="md:hidden shrink-0"
 			/>
 
-			{isDraftFolder ? (
+			{readOnly ? null : isDraftFolder ? (
 				<>
 					{capabilities.sendMail && (
 						<Button
@@ -135,6 +138,7 @@ export default function EmailPanelToolbar({
 				</>
 			)}
 
+			{!readOnly && (<>
 			<div className="h-5 w-px bg-kumo-fill mx-0.5" />
 
 			<Tooltip content={email.starred ? "Unstar" : "Star"} side="bottom" asChild>
@@ -166,29 +170,33 @@ export default function EmailPanelToolbar({
 			</Tooltip>
 
 			<MoveToFolderMenu folders={moveToFolders} onMove={onMove} />
+			</>)}
 
-			<div className="h-5 w-px bg-kumo-fill mx-0.5 hidden sm:block" />
+			{/* The agent panel is the thing these place; without it they would be buttons that do nothing. */}
+			{capabilities.aiAssistant && (<>
+				<div className="h-5 w-px bg-kumo-fill mx-0.5 hidden sm:block" />
 
-			<div className="flex items-center gap-1 rounded-lg bg-kumo-recessed p-1">
-				<span className="hidden items-center gap-1 px-1.5 text-xs font-medium text-kumo-subtle sm:flex">
-					<RobotIcon size={14} />
-					Agent
-				</span>
-				<Button
-					variant={agentPlacement === "side" ? "secondary" : "ghost"}
-					size="sm"
-					onClick={() => onSetAgentPlacement("side")}
-				>
-					Right
-				</Button>
-				<Button
-					variant={agentPlacement === "below" ? "secondary" : "ghost"}
-					size="sm"
-					onClick={() => onSetAgentPlacement("below")}
-				>
-					Below
-				</Button>
-			</div>
+				<div className="flex items-center gap-1 rounded-lg bg-kumo-recessed p-1">
+					<span className="hidden items-center gap-1 px-1.5 text-xs font-medium text-kumo-subtle sm:flex">
+						<RobotIcon size={14} />
+						Agent
+					</span>
+					<Button
+						variant={agentPlacement === "side" ? "secondary" : "ghost"}
+						size="sm"
+						onClick={() => onSetAgentPlacement("side")}
+					>
+						Right
+					</Button>
+					<Button
+						variant={agentPlacement === "below" ? "secondary" : "ghost"}
+						size="sm"
+						onClick={() => onSetAgentPlacement("below")}
+					>
+						Below
+					</Button>
+				</div>
+			</>)}
 
 			<div className="ml-auto flex items-center gap-0.5">
 				<Tooltip content="View source" side="bottom" asChild>
@@ -201,16 +209,18 @@ export default function EmailPanelToolbar({
 						aria-label="View source"
 					/>
 				</Tooltip>
-				<Tooltip content="Delete" side="bottom" asChild>
-					<Button
-						variant="ghost"
-						shape="square"
-						size="sm"
-						icon={<TrashIcon size={18} />}
-						onClick={onDelete}
-						aria-label="Delete"
-					/>
-				</Tooltip>
+				{!readOnly && (
+					<Tooltip content="Delete" side="bottom" asChild>
+						<Button
+							variant="ghost"
+							shape="square"
+							size="sm"
+							icon={<TrashIcon size={18} />}
+							onClick={onDelete}
+							aria-label="Delete"
+						/>
+					</Tooltip>
+				)}
 				<Tooltip content="Close" side="bottom" asChild>
 					<Button
 						variant="ghost"
@@ -231,36 +241,50 @@ function MoveToFolderMenu({ folders, onMove }: { folders: Folder[]; onMove: (id:
 	const [open, setOpen] = useState(false);
 	const ref = useRef<HTMLDivElement>(null);
 
-	useEffect(() => {
-		if (!open) return;
-		const handler = (e: MouseEvent) => {
-			if (ref.current && !ref.current.contains(e.target as Node)) setOpen(false);
-		};
-		document.addEventListener("mousedown", handler);
-		return () => document.removeEventListener("mousedown", handler);
-	}, [open]);
+		useEffect(() => {
+			if (!open) return;
+			const handler = (e: MouseEvent) => {
+				if (ref.current && !ref.current.contains(e.target as Node)) setOpen(false);
+			};
+			// Capture runs before the page shortcut that closes the conversation.
+			const onKey = (e: KeyboardEvent) => {
+				if (e.key !== "Escape") return;
+				e.preventDefault();
+				e.stopImmediatePropagation();
+				setOpen(false);
+			};
+			document.addEventListener("mousedown", handler);
+			window.addEventListener("keydown", onKey, true);
+			return () => {
+				document.removeEventListener("mousedown", handler);
+				window.removeEventListener("keydown", onKey, true);
+			};
+		}, [open]);
 
 	return (
 		<div ref={ref} className="relative">
-			<Tooltip content="Move to folder" side="bottom" asChild>
-				<Button
-					variant="ghost"
-					shape="square"
-					size="sm"
-					icon={<FolderSimpleIcon size={18} />}
-					onClick={() => setOpen((o) => !o)}
-					aria-label="Move to folder"
-				/>
-			</Tooltip>
-			{open && (
-				<div className="absolute top-full left-0 z-50 mt-1 min-w-[160px] rounded-lg border border-kumo-line bg-kumo-elevated shadow-lg py-1">
-					<div className="px-3 py-1.5 text-xs font-medium text-kumo-subtle">Move to</div>
+				<Tooltip content="폴더로 이동" side="bottom" asChild>
+					<Button
+						variant="ghost"
+						shape="square"
+						size="sm"
+						icon={<FolderSimpleIcon size={18} />}
+						onClick={() => setOpen((o) => !o)}
+						aria-label="폴더로 이동"
+						aria-expanded={open}
+						aria-haspopup="menu"
+					/>
+				</Tooltip>
+				{open && (
+					<div role="menu" aria-label="폴더로 이동" className="absolute top-full left-0 z-50 mt-1 min-w-[160px] rounded-lg border border-kumo-line bg-kumo-elevated shadow-lg py-1">
+						<div className="px-3 py-1.5 text-xs font-medium text-kumo-subtle">이동</div>
 					<div className="h-px bg-kumo-line my-1" />
 					{folders.map((f) => (
 						<button
 							key={f.id}
 							type="button"
-							className="w-full text-left px-3 py-1.5 text-sm text-kumo-default hover:bg-kumo-overlay transition-colors"
+								role="menuitem"
+								className="w-full text-left px-3 py-1.5 text-sm text-kumo-default hover:bg-kumo-overlay transition-colors min-h-6"
 							onClick={() => { onMove(f.id); setOpen(false); }}
 						>
 							{f.name}

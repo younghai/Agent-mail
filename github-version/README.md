@@ -162,6 +162,38 @@ Update `.env` before real use:
 
 Do not commit `.env`.
 
+### Outlook intake and the four request steps (Replit production build)
+
+The production launcher (`scripts/start-production.sh`, built by `scripts/build-replit.sh`) can read the Inbox of a Microsoft 365 mailbox and run four steps on a customer conversation: Summarize, Draft Reply, Check Request, Prepare Campaign. Each step saves a result with its change timeline, the passages of the original messages it rests on, and to-dos. A Check Request or Prepare Campaign result can be sent up for internal approval and decided by a second login. The Operations page shows the saved results, the request categories, the approval states and the token usage per step and model, with a CSV. Nothing is sent, published or deployed by a step or by a decision.
+
+**Schema.** The production launcher does not change the database. Apply the migration once, from the Replit shell, before publishing a build that includes it:
+
+```bash
+pnpm --dir github-version exec node mail-server/src/migrate.js
+```
+
+`migrations/008_request_pipeline.sql` adds four tables and columns to existing ones. It rewrites no row.
+
+**Microsoft 365.** Register an application in Microsoft Entra and grant the application permission `Mail.Read` with admin consent. The mailbox is the one the application reads; create it in the app with its address (for example `insider@bizmatrixx.com`). Only the Inbox listing is indexed; a message body is read when its conversation is opened.
+
+**Replit Secrets.**
+
+| Secret | Required | Meaning |
+| --- | --- | --- |
+| `GRAPH_TENANT_ID`, `GRAPH_CLIENT_ID`, `GRAPH_CLIENT_SECRET` | for Outlook | The Entra application above. |
+| `GRAPH_SYNC_MINUTES` | no | Reads the Inbox on this schedule. Without it, mail is read when the administrator asks for it in Settings, or when an empty Inbox offers to. |
+| `GRAPH_BOOTSTRAP_DAYS` | no | Days of Inbox the first read covers: 1 to 30, 7 by default. |
+| `GRAPH_MAX_PAGES`, `GRAPH_PAGE_SIZE` | no | Pages per read (1 to 10, 4) and messages per page (1 to 100, 50). |
+| `INBOX_APPROVER_PASSWORD` | for approvals | The approver's login: at least 16 characters and not the administrator's password. |
+| `OPENAI_API_KEY`, `KIMI_API_KEY`, `DEEPSEEK_API_KEY`, `ZAI_API_KEY` | at least one | Keys of the providers a step may call. A provider without a key is listed as having none. |
+| `OPENAI_MODEL`, `KIMI_MODEL`, `DEEPSEEK_MODEL`, `ZAI_MODEL` | no | Default model of a provider, in place of `gpt-4o-mini`, `kimi-k3`, `deepseek-flash`, `glm-5.4`. |
+| `AI_MONTHLY_BUDGET_USD` | no | Stops a step before a paid call would pass this amount in the month. |
+| `AI_PRICE_<PROVIDER>_INPUT_PER_1M`, `AI_PRICE_<PROVIDER>_OUTPUT_PER_1M` | with a budget | Price per million tokens, for example `AI_PRICE_OPENAI_INPUT_PER_1M`. A provider without a price cannot be checked against a budget. |
+
+Keys are read from the environment only. They are not stored in the database and never reach the browser; Settings says which provider has a key and never shows one. In Settings, the administrator chooses the model that the summarizing steps use and the model that Prepare Campaign uses, and can check a connection with one small call.
+
+**Limits.** A result is saved once per conversation, settings and step and is shown again without calling the model. The latest result of a step is the one that can be sent up. A conversation read only in part is not run. Mail is not sent from this build and a campaign is not executed by it.
+
 ## API Authentication
 
 Most API routes require:

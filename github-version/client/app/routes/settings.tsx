@@ -16,6 +16,8 @@ import { useQuery } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { useMailboxParams } from "~/hooks/useMailboxParams";
 import { capabilities } from "~/lib/capabilities";
+import PipelineSettings from "~/components/settings/PipelineSettings";
+import { useReadOnlyLogin } from "~/queries/pipeline";
 import api from "~/services/api";
 import { useMailbox, useUpdateMailbox } from "~/queries/mailboxes";
 
@@ -76,7 +78,7 @@ function ConnectionStatusCard() {
 				{ key: "aiAgent",    ...data.aiAgent },
 				{ key: "openai",     ...data.openai },
 				{ key: "redis",      ...data.redis },
-		  ]
+		  ].filter((service) => !capabilities.requestPipeline || ["mailServer", "database"].includes(service.key))
 		: null;
 
 	const lastChecked = dataUpdatedAt
@@ -129,7 +131,7 @@ function ConnectionStatusCard() {
 			)}
 
 			<p className="mt-3 text-xs text-kumo-subtle">
-				Click Refresh to check current status. AI Agent must be running on port 8200 for AI features to work.
+				{capabilities.requestPipeline ? "새로 고침을 누르면 현재 상태를 다시 확인합니다. Outlook 연결과 AI 모델은 아래 카드에서 확인합니다." : "Click Refresh to check current status. AI Agent must be running on port 8200 for AI features to work."}
 			</p>
 		</div>
 	);
@@ -160,18 +162,21 @@ export default function SettingsRoute() {
 		}
 	}, [mailbox]);
 
+	const readOnly = useReadOnlyLogin();
 	const handleSave = async () => {
 		if (!mailbox || !mailboxId) return;
 		setIsSaving(true);
-		const settings = {
-			...mailbox.settings,
-			fromName: displayName,
-			agentSystemPrompt: agentPrompt.trim() || undefined,
-			aiProvider,
-			kimiApiKey: kimiApiKey.trim() || undefined,
-			codexToken: codexToken.trim() || undefined,
-			openaiKey: openaiKey.trim() || undefined,
-		};
+		const settings = capabilities.requestPipeline
+			? { ...mailbox.settings, fromName: displayName }
+			: {
+				...mailbox.settings,
+				fromName: displayName,
+				agentSystemPrompt: agentPrompt.trim() || undefined,
+				aiProvider,
+				kimiApiKey: kimiApiKey.trim() || undefined,
+				codexToken: codexToken.trim() || undefined,
+				openaiKey: openaiKey.trim() || undefined,
+			};
 		try {
 			await updateMailboxMutation.mutateAsync({ mailboxId, settings });
 			toastManager.add({ title: "Settings saved!" });
@@ -212,135 +217,143 @@ export default function SettingsRoute() {
 							label="Display Name"
 							value={displayName}
 							onChange={(e) => setDisplayName(e.target.value)}
+							disabled={readOnly}
 						/>
 						<Input label="Email" type="email" value={mailbox.email} disabled />
 					</div>
 				</div>
+				{capabilities.requestPipeline && mailboxId && <PipelineSettings mailboxId={mailboxId} />}
 
-				{/* Agent System Prompt */}
-				<div className="rounded-lg border border-kumo-line bg-kumo-base p-5">
-					<div className="flex items-center justify-between mb-4">
-						<div className="flex items-center gap-2">
-							<RobotIcon size={16} weight="duotone" className="text-kumo-subtle" />
-							<span className="text-sm font-medium text-kumo-default">AI Agent Prompt</span>
-							{isCustomPrompt ? (
-								<Badge variant="primary">Custom</Badge>
-							) : (
-								<Badge variant="secondary">Default</Badge>
+				{!capabilities.requestPipeline && (<>
+
+					{/* Agent System Prompt */}
+					<div className="rounded-lg border border-kumo-line bg-kumo-base p-5">
+						<div className="flex items-center justify-between mb-4">
+							<div className="flex items-center gap-2">
+								<RobotIcon size={16} weight="duotone" className="text-kumo-subtle" />
+								<span className="text-sm font-medium text-kumo-default">AI Agent Prompt</span>
+								{isCustomPrompt ? (
+									<Badge variant="primary">Custom</Badge>
+								) : (
+									<Badge variant="secondary">Default</Badge>
+								)}
+							</div>
+							{isCustomPrompt && (
+								<Button
+									variant="ghost"
+									size="xs"
+									icon={<ArrowCounterClockwiseIcon size={14} />}
+									onClick={handleResetPrompt}
+								>
+									Reset to default
+								</Button>
 							)}
 						</div>
-						{isCustomPrompt && (
-							<Button
-								variant="ghost"
-								size="xs"
-								icon={<ArrowCounterClockwiseIcon size={14} />}
-								onClick={handleResetPrompt}
-							>
-								Reset to default
-							</Button>
-						)}
+						<p className="text-xs text-kumo-subtle mb-3">
+							Customize how the AI agent behaves for this mailbox. Leave empty to use the built-in default prompt.
+						</p>
+						<textarea
+							value={agentPrompt}
+							onChange={(e) => setAgentPrompt(e.target.value)}
+							placeholder={PROMPT_PLACEHOLDER}
+							rows={12}
+							className="w-full resize-y rounded-lg border border-kumo-line bg-kumo-recessed px-3 py-2 text-xs text-kumo-default placeholder:text-kumo-subtle focus:outline-none focus:ring-1 focus:ring-kumo-ring font-mono leading-relaxed"
+						/>
+						<p className="text-xs text-kumo-subtle mt-2">
+							The prompt is sent as the system message to the AI model. It controls the agent's personality, writing style, and behavior rules.
+						</p>
 					</div>
-					<p className="text-xs text-kumo-subtle mb-3">
-						Customize how the AI agent behaves for this mailbox. Leave empty to use the built-in default prompt.
-					</p>
-					<textarea
-						value={agentPrompt}
-						onChange={(e) => setAgentPrompt(e.target.value)}
-						placeholder={PROMPT_PLACEHOLDER}
-						rows={12}
-						className="w-full resize-y rounded-lg border border-kumo-line bg-kumo-recessed px-3 py-2 text-xs text-kumo-default placeholder:text-kumo-subtle focus:outline-none focus:ring-1 focus:ring-kumo-ring font-mono leading-relaxed"
-					/>
-					<p className="text-xs text-kumo-subtle mt-2">
-						The prompt is sent as the system message to the AI model. It controls the agent's personality, writing style, and behavior rules.
-					</p>
-				</div>
 
-				{/* AI Provider Settings */}
-				<div className="rounded-lg border border-kumo-line bg-kumo-base p-5">
-					<div className="flex items-center gap-2 mb-4">
-						<RobotIcon size={16} weight="duotone" className="text-kumo-subtle" />
-						<span className="text-sm font-medium text-kumo-default">AI Provider</span>
-					</div>
-					<p className="text-xs text-kumo-subtle mb-4">
-						Choose which AI service to use for generating email drafts and responses.
-					</p>
-
-					<div className="space-y-4">
-						<div>
-							<label className="block text-xs font-medium text-kumo-default mb-2">Provider</label>
-							<select
-								value={aiProvider}
-								onChange={(e) => setAiProvider(e.target.value as AIProvider)}
-								className="w-full rounded-lg border border-kumo-line bg-kumo-recessed px-3 py-2 text-sm text-kumo-default focus:outline-none focus:ring-1 focus:ring-kumo-ring"
-							>
-								<option value="kimi">Kimi (Moonshot AI)</option>
-								<option value="codex">Codex OAuth</option>
-								<option value="openai">OpenAI-compatible</option>
-								{capabilities.workersAi && <option value="workers-ai">Cloudflare Workers AI</option>}
-							</select>
+					{/* AI Provider Settings */}
+					<div className="rounded-lg border border-kumo-line bg-kumo-base p-5">
+						<div className="flex items-center gap-2 mb-4">
+							<RobotIcon size={16} weight="duotone" className="text-kumo-subtle" />
+							<span className="text-sm font-medium text-kumo-default">AI Provider</span>
 						</div>
+						<p className="text-xs text-kumo-subtle mb-4">
+							Choose which AI service to use for generating email drafts and responses.
+						</p>
 
-						{aiProvider === "kimi" && (
+						<div className="space-y-4">
 							<div>
-								<label className="block text-xs font-medium text-kumo-default mb-2">Kimi API Key</label>
-								<Input
-									type="password"
-									value={kimiApiKey}
-									onChange={(e) => setKimiApiKey(e.target.value)}
-									placeholder="sk-..."
-								/>
-								<p className="text-xs text-kumo-subtle mt-1">
-									Get your API key from <a href="https://platform.moonshot.cn" target="_blank" rel="noopener noreferrer" className="text-kumo-brand hover:underline">platform.moonshot.cn</a>
-								</p>
+								<label className="block text-xs font-medium text-kumo-default mb-2">Provider</label>
+								<select
+									value={aiProvider}
+									onChange={(e) => setAiProvider(e.target.value as AIProvider)}
+									className="w-full rounded-lg border border-kumo-line bg-kumo-recessed px-3 py-2 text-sm text-kumo-default focus:outline-none focus:ring-1 focus:ring-kumo-ring"
+								>
+									<option value="kimi">Kimi (Moonshot AI)</option>
+									<option value="codex">Codex OAuth</option>
+									<option value="openai">OpenAI-compatible</option>
+									{capabilities.workersAi && <option value="workers-ai">Cloudflare Workers AI</option>}
+								</select>
 							</div>
-						)}
 
-						{aiProvider === "codex" && (
-							<div>
-								<label className="block text-xs font-medium text-kumo-default mb-2">Codex OAuth Token</label>
-								<Input
-									type="password"
-									value={codexToken}
-									onChange={(e) => setCodexToken(e.target.value)}
-									placeholder="your_codex_token"
-								/>
-								<p className="text-xs text-kumo-subtle mt-1">
-									Enter your Codex OAuth token
-								</p>
-							</div>
-						)}
+							{aiProvider === "kimi" && (
+								<div>
+									<label className="block text-xs font-medium text-kumo-default mb-2">Kimi API Key</label>
+									<Input
+										type="password"
+										value={kimiApiKey}
+										onChange={(e) => setKimiApiKey(e.target.value)}
+										placeholder="sk-..."
+									/>
+									<p className="text-xs text-kumo-subtle mt-1">
+										Get your API key from <a href="https://platform.moonshot.cn" target="_blank" rel="noopener noreferrer" className="text-kumo-brand hover:underline">platform.moonshot.cn</a>
+									</p>
+								</div>
+							)}
 
-						{aiProvider === "openai" && (
-							<div>
-								<label className="block text-xs font-medium text-kumo-default mb-2">OpenAI API Key</label>
-								<Input
-									type="password"
-									value={openaiKey}
-									onChange={(e) => setOpenaiKey(e.target.value)}
-									placeholder="sk-..."
-								/>
-								<p className="text-xs text-kumo-subtle mt-1">
-									Compatible with OpenAI, local Ollama, or other OpenAI-compatible APIs
-								</p>
-							</div>
-						)}
+							{aiProvider === "codex" && (
+								<div>
+									<label className="block text-xs font-medium text-kumo-default mb-2">Codex OAuth Token</label>
+									<Input
+										type="password"
+										value={codexToken}
+										onChange={(e) => setCodexToken(e.target.value)}
+										placeholder="your_codex_token"
+									/>
+									<p className="text-xs text-kumo-subtle mt-1">
+										Enter your Codex OAuth token
+									</p>
+								</div>
+							)}
 
-						{aiProvider === "workers-ai" && (
-							<div className="p-3 rounded-lg bg-kumo-recessed border border-kumo-line">
-								<p className="text-xs text-kumo-subtle">
-									Cloudflare Workers AI will be used. Requires deployment to Cloudflare Workers.
-								</p>
-							</div>
-						)}
+							{aiProvider === "openai" && (
+								<div>
+									<label className="block text-xs font-medium text-kumo-default mb-2">OpenAI API Key</label>
+									<Input
+										type="password"
+										value={openaiKey}
+										onChange={(e) => setOpenaiKey(e.target.value)}
+										placeholder="sk-..."
+									/>
+									<p className="text-xs text-kumo-subtle mt-1">
+										Compatible with OpenAI, local Ollama, or other OpenAI-compatible APIs
+									</p>
+								</div>
+							)}
+
+							{aiProvider === "workers-ai" && (
+								<div className="p-3 rounded-lg bg-kumo-recessed border border-kumo-line">
+									<p className="text-xs text-kumo-subtle">
+										Cloudflare Workers AI will be used. Requires deployment to Cloudflare Workers.
+									</p>
+								</div>
+							)}
+						</div>
 					</div>
-				</div>
 
-				{/* Save */}
-				<div className="flex justify-end">
-					<Button variant="primary" onClick={handleSave} loading={isSaving}>
-						Save Changes
-					</Button>
-				</div>
+				</>)}
+
+				{/* Save; the approver's login changes nothing */}
+				{!readOnly && (
+					<div className="flex justify-end">
+						<Button variant="primary" onClick={handleSave} loading={isSaving}>
+							Save Changes
+						</Button>
+					</div>
+				)}
 			</div>
 		</div>
 	);

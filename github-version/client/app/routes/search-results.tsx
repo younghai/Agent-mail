@@ -10,6 +10,7 @@ import { useMailboxParams } from "~/hooks/useMailboxParams";
 import MailboxSplitView from "~/components/MailboxSplitView";
 import { formatListDate, getSnippetText } from "~/lib/utils";
 import { useUpdateEmail } from "~/queries/emails";
+import { useReadOnlyLogin } from "~/queries/pipeline";
 import { useSearchEmails, SEARCH_PAGE_SIZE } from "~/queries/search";
 import { useUIStore } from "~/hooks/useUIStore";
 import { ApiError } from "~/services/api";
@@ -66,7 +67,16 @@ export default function SearchResultsRoute() {
 	const totalCount = searchData?.totalCount ?? 0;
 	const isPanelOpen = selectedEmailId !== null || isComposing;
 
-	const handleRowClick = (email: Email) => { selectEmail(email.id); if (!email.read && mailboxId) updateEmail.mutate({ mailboxId, id: email.id, data: { read: true } }); };
+		const readOnly = useReadOnlyLogin();
+		const openedRef = useRef("");
+		useEffect(() => {
+			if (readOnly || !mailboxId || !selectedEmailId) return;
+			const email = results.find((item) => item.id === selectedEmailId);
+			if (!email || email.read || openedRef.current === email.id) return;
+			openedRef.current = email.id;
+			updateEmail.mutate({ mailboxId, id: email.id, data: { read: true } });
+		}, [mailboxId, readOnly, results, selectedEmailId, updateEmail]);
+		const handleRowClick = (email: Email) => { selectEmail(email.id); };
 	const folderDisplayName = (name: string | null | undefined): string => { if (!name) return ""; const map: Record<string, string> = { inbox: "Inbox", sent: "Sent", draft: "Drafts", archive: "Archive", trash: "Trash" }; return map[name.toLowerCase()] || name; };
 
 	return (

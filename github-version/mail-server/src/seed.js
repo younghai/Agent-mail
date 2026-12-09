@@ -1,4 +1,12 @@
+import { NODE_ENV, REPLIT_WEB_ENABLED } from './config.js';
 import { pool } from './db.js';
+
+// Sample mail belongs to a development database. Running this with a
+// production DATABASE_URL would insert demo conversations into real work.
+if (NODE_ENV === 'production' || REPLIT_WEB_ENABLED) {
+  console.error('Refusing to seed sample mail into a production deployment.');
+  process.exit(1);
+}
 
 // Development sample mail for the mailbox the initial migration creates.
 // The nine sample campaign emails are not seeded here: they come from

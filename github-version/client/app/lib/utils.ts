@@ -11,6 +11,7 @@
 import DOMPurify from "dompurify";
 import { formatQuotedDate } from "shared/dates";
 import type { Attachment } from "~/types";
+import { encodeMailboxSlug } from "~/lib/mailbox-slug";
 
 export {
 	formatListDate,
@@ -206,6 +207,37 @@ export function getAttachmentUrl(
 	attachmentId: string,
 ): string {
 	return `/api/v1/mailboxes/${mailboxId}/emails/${emailId}/attachments/${attachmentId}`;
+}
+
+/** The page a Prepare Campaign card describes, shown as saved and without its script. The browser opens it itself. */
+export function getCardOutputUrl(mailboxId: string, cardId: string): string {
+	return `/api/v1/mailboxes/${mailboxId}/ai/cards/${encodeURIComponent(cardId)}/output`;
+}
+
+/** A Prepare Campaign card as a file, with everything it holds. The browser downloads it itself. */
+export function getCardJsonUrl(mailboxId: string, cardId: string): string {
+	return `/api/v1/mailboxes/${mailboxId}/ai/cards/${encodeURIComponent(cardId)}/output.json`;
+}
+
+/** One file attached to a message read from Outlook. Microsoft is asked for it when the link is opened. */
+export function getOutlookAttachmentUrl(
+	mailboxId: string,
+	threadId: string,
+	messageId: string,
+	attachmentId: string,
+): string {
+	const query = new URLSearchParams({ thread: threadId, message: messageId, attachment: attachmentId });
+	return `/api/v1/mailboxes/${mailboxId}/outlook/attachments/file` + `?${query}`;
+}
+
+/** The usage of a period as a spreadsheet. The browser downloads it itself. */
+export function getUsageCsvUrl(mailboxId: string, params: Record<string, string>): string {
+	return `/api/v1/mailboxes/${mailboxId}/usage.csv` + `?${new URLSearchParams(params)}`;
+}
+
+/** Where a conversation is opened: the Inbox, with the message to show named in the link. */
+export function conversationUrl(mailboxId: string, emailId: string): string {
+	return `/mailbox/${encodeMailboxSlug(mailboxId)}/emails/inbox?email=${encodeURIComponent(emailId)}`;
 }
 
 export function downloadFile(url: string, filename: string) {

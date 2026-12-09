@@ -7,6 +7,7 @@ import {
 	Loader,
 	Toasty,
 	TooltipProvider,
+	useKumoToastManager,
 } from "@cloudflare/kumo";
 import { MutationCache, QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { forwardRef, useCallback, useEffect, useState } from "react";
@@ -24,6 +25,7 @@ import CommandPalette from "~/components/CommandPalette";
 import ErrorFallback from "~/components/ErrorFallback";
 import { useKeyboardShortcut } from "~/hooks/useKeyboardShortcut";
 import { useUIStore } from "~/hooks/useUIStore";
+import { reportMutationError, subscribeMutationErrors } from "~/lib/mutation-errors";
 import { captureBrowserError } from "~/lib/observability/sentry";
 import { ApiError } from "~/services/api";
 import "./index.css";
@@ -45,10 +47,10 @@ function makeQueryClient() {
 			},
 		},
 		mutationCache: new MutationCache({
-			onError: (error) => {
-				// Global fallback for mutations that don't handle errors themselves.
-				// Consumers using mutateAsync + try/catch handle their own errors.
-				console.error("Mutation failed:", error);
+			onError: (error, _variables, _context, mutation) => {
+				// A mutation that shows its own error (the composer does) opts out.
+				if (mutation.meta?.errorHandled) return;
+				reportMutationError(error);
 			},
 		}),
 	});
@@ -81,7 +83,7 @@ const KumoLink = forwardRef<
 
 export function Layout({ children }: { children: React.ReactNode }) {
 	return (
-		<html lang="en">
+		<html lang="ko">
 			<head>
 				<meta charSet="UTF-8" />
 				<link rel="icon" type="image/svg+xml" href="/favicon.svg" />
@@ -113,6 +115,14 @@ export function HydrateFallback() {
 	);
 }
 
+function MutationErrorToasts() {
+	const toastManager = useKumoToastManager();
+	useEffect(() => subscribeMutationErrors((message) => {
+		toastManager.add({ title: message, variant: "error" });
+	}), [toastManager]);
+	return null;
+}
+
 function GlobalShortcuts() {
 	const {
 		toggleCommandPalette,
@@ -126,13 +136,15 @@ function GlobalShortcuts() {
 		() => toggleCommandPalette(),
 		[toggleCommandPalette],
 	);
-	// Escape priority: palette → email/compose panel → noop
+	// Escape priority: palette → email panel. A composer handles its own Escape
+	// so that unsaved text is confirmed; this never closes one.
 	const onEscape = useCallback(() => {
 		if (isCommandPaletteOpen) {
 			closeCommandPalette();
 			return;
 		}
-		if (selectedEmailId || isComposing) {
+		if (isComposing) return;
+		if (selectedEmailId) {
 			closePanel();
 		}
 	}, [
@@ -143,7 +155,7 @@ function GlobalShortcuts() {
 		closePanel,
 	]);
 	useKeyboardShortcut("mod+k", togglePalette, { allowInInputs: true });
-	useKeyboardShortcut("Escape", onEscape, { allowInInputs: true });
+	useKeyboardShortcut("Escape", onEscape);
 	return null;
 }
 
@@ -156,6 +168,7 @@ export default function App() {
 			<LinkProvider component={KumoLink}>
 				<TooltipProvider>
 					<Toasty>
+						<MutationErrorToasts />
 						<GlobalShortcuts />
 						<CommandPalette />
 						<Outlet />

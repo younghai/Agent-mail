@@ -7,13 +7,15 @@ import type { Email } from "~/types";
 
 export type ComposeMode = "new" | "reply" | "reply-all" | "forward";
 export type AgentResultPlacement = "side" | "below";
-export type AgentPanelTab = "conversation" | "analysis" | "drafts" | "verification";
+export type AgentPanelTab = "conversation" | "drafts" | "verification";
 
 export interface ComposeOptions {
 	mode: ComposeMode;
 	originalEmail?: Email | null;
 	/** When editing a draft, this holds the draft email to pre-fill the composer */
 	draftEmail?: Email | null;
+	/** What the composer is writing, when it is neither a new message nor an edit of a stored draft. */
+	title?: string;
 }
 
 interface UIState {
@@ -28,6 +30,8 @@ interface UIState {
 
 	// Compose options
 	composeOptions: ComposeOptions;
+	composeDirty: boolean;
+	setComposeDirty: (dirty: boolean) => void;
 
 	// Mobile sidebar
 	isSidebarOpen: boolean;
@@ -57,6 +61,8 @@ export const useUIStore = create<UIState>((set, get) => ({
 	isComposing: false,
 	_previousEmailId: null,
 	composeOptions: { mode: "new", originalEmail: null },
+	composeDirty: false,
+	setComposeDirty: (dirty) => set({ composeDirty: dirty }),
 	isSidebarOpen: false,
 	isAgentPanelOpen: true,
 	agentResultPlacement: "below",
@@ -69,6 +75,7 @@ export const useUIStore = create<UIState>((set, get) => ({
 			const isReplyOrForward = mode === "reply" || mode === "reply-all" || mode === "forward";
 			return {
 				isComposing: true,
+				composeDirty: false,
 				_previousEmailId: state.selectedEmailId,
 				// Keep selectedEmailId when replying/forwarding so the thread stays visible
 				selectedEmailId: isReplyOrForward ? state.selectedEmailId : null,
@@ -77,11 +84,12 @@ export const useUIStore = create<UIState>((set, get) => ({
 			};
 		}),
 
-	closePanel: () => set({ selectedEmailId: null, isComposing: false, _previousEmailId: null, composeOptions: { mode: "new" as const, originalEmail: null } }),
+	closePanel: () => set({ selectedEmailId: null, isComposing: false, composeDirty: false, _previousEmailId: null, composeOptions: { mode: "new" as const, originalEmail: null } }),
 
 	closeCompose: () =>
 		set((state) => ({
 			isComposing: false,
+			composeDirty: false,
 			selectedEmailId: state._previousEmailId,
 			_previousEmailId: null,
 			composeOptions: { mode: "new" as const, originalEmail: null },

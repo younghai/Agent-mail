@@ -93,6 +93,33 @@ What it costs: from the Inbox a section is two clicks instead of one, and three 
 
 A test fails if a page under the mailbox layout asks for the viewport's height again. The measurements are in the client's change log: `github-version/client/docs/change-logs/2026-11-30-client-sidebar-operations-hub.md`.
 
+### 2.4 Changes in the 2026-12-09 revision
+
+A repository-wide audit (service flow, architecture, data loss, UI/UX, and end-user friction) was run on 2026-12-09. The defects below were reproduced before they were changed; the full record is in `github-version/client/docs/change-logs/2026-12-09-quality-audit-fixes.md`.
+
+| Area | Until 2026-12-09 | Since 2026-12-09 |
+|---|---|---|
+| CI | The intake contract suite used fixed December dates and failed once those dates left the seven-day read window | Fixture mail is relative to the run; the full server suite passes again |
+| Task notes | Saving without typing erased the stored note | Notes are a draft over the stored value; Save is disabled until changed |
+| Composer | Escape/Discard closed a reply without asking; a discarded new message came back | Confirm before discard, discard clears the local snapshot, autosave covers reply/forward |
+| Error states | A failed email/Inbox Zero/cost read looked like loading, success or `$0.00` | Each has an error state and a retry; a timeout is a Korean message, not a raw abort |
+| Approver login | Read-only login still saw Reply/Star/Delete and draft actions | Write actions are hidden; the server already refused them |
+| Search | Marking a message read from search left the rows stale; `folder:Inbox` never matched by name | Search caches are patched and invalidated; folder names compare in the stored case |
+| Legacy approval | The old draft approval took `decided_by` from the request body and allowed self-approval | Actor comes from the verified login; the submitter is recorded, self-approval is refused |
+| AI steps | A takeover's failure cleanup could delete another actor's live claim | Claims are scoped by actor and claim moment |
+| Docker | The server imported a client file the image did not copy | The server owns a vendored copy (a test fails if it drifts); image default port is 5000 |
+| Migrations | Any "already exists" error baselined a whole file; a drifted repair script shipped | Baseline only with `MIGRATION_BASELINE=true`; repair script removed; `verify:schema` names missing objects |
+| Login | Only per-IP throttling, both credentials under one salt | A global attempt ceiling and per-credential salts |
+
+**Schema release step (required before publishing this revision).** The production launcher does not run DDL. Apply the migrations once in the Replit Shell against the production database, then confirm the objects are there:
+
+```bash
+pnpm --dir github-version/mail-server migrate
+DATABASE_URL='<production DATABASE_URL>' pnpm --dir github-version/mail-server verify:schema
+```
+
+`verify:schema` prints the missing table or column by name and exits non-zero. If an existing database already has the tables and must be adopted on purpose, run the migration command once with `MIGRATION_BASELINE=true`; without it, a migration that fails halfway is an error rather than a silent baseline.
+
 ## 3. Repository Layout
 
 ```text
@@ -111,7 +138,7 @@ agent-mail-replit/
 └── github-version/
     ├── client/                       # Inbox UI, shared campaign data, Cloudflare sources
     ├── mail-server/                  # Express API, auth, SQL, tests
-    │   ├── migrations/               # 001–007; 007 = one request task per email
+    │   ├── migrations/               # 001–008; 008 = request pipeline
     │   └── tests/e2e/                # Boots the shipped server against TEST_DATABASE_URL
     ├── ai-agent/                     # Previous Python AI sources; not started in production
     ├── scripts/

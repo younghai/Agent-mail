@@ -84,7 +84,7 @@ export default function AdminClientRoute() {
 				<section className="grid gap-6 xl:grid-cols-[1.2fr_0.8fr]">
 					<div className="rounded-2xl border border-kumo-line bg-kumo-base p-5">
 						<h2 className="text-lg font-semibold">Tasks</h2>
-						<div className="mt-4 overflow-hidden rounded-xl border border-kumo-line">
+						<div className="mt-4 overflow-x-auto rounded-xl border border-kumo-line">
 							<table className="w-full text-left text-sm">
 								<thead className="bg-kumo-recessed text-xs uppercase tracking-wide text-kumo-subtle">
 									<tr>

@@ -1,6 +1,7 @@
-// What this build can actually do. The Replit production build ships without
-// mail delivery and without the AI service: its server answers those requests
-// with 403 and 503. Components ask for a capability, never for the platform.
+// What this build can actually do. The Replit production build cannot deliver
+// mail and does not run the Python AI service: its server answers those
+// requests with 403 and 503. It is the build that reads Outlook and runs the
+// four steps itself. Components ask for a capability, never for the platform.
 const isReplitProduction = import.meta.env.VITE_REPLIT_PRODUCTION === "true";
 
 export const capabilities = {
@@ -12,4 +13,6 @@ export const capabilities = {
 	workersAi: !isReplitProduction,
 	/** Administrator password login with a server session. */
 	sessionLogin: isReplitProduction,
+	/** Outlook mail, the four steps on a conversation, internal approval and the reports made from them. */
+	requestPipeline: isReplitProduction,
 };

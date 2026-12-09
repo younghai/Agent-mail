@@ -22,6 +22,8 @@ interface InboxZeroCardProps {
 	onDelete: () => void;
 	onReply: () => void;
 	onSkip: () => void;
+	/** The approver's login reads; archive, delete and reply are not offered. */
+	readOnly?: boolean;
 }
 
 export default function InboxZeroCard({
@@ -32,6 +34,7 @@ export default function InboxZeroCard({
 	onDelete,
 	onReply,
 	onSkip,
+	readOnly = false,
 }: InboxZeroCardProps) {
 	const displayBody = email.body_html ?? email.body ?? email.body_text ?? "";
 
@@ -80,6 +83,8 @@ export default function InboxZeroCard({
 
 			{/* Action bar */}
 			<div className="flex items-center justify-center gap-3 px-6 py-3 border-t border-kumo-line bg-kumo-recessed">
+				{!readOnly && (
+					<>
 				<Tooltip content="Reply (r)" side="top" asChild>
 					<Button
 						variant="secondary"
@@ -122,6 +127,8 @@ export default function InboxZeroCard({
 						</kbd>
 					</Button>
 				</Tooltip>
+					</>
+				)}
 				<Tooltip content="Skip (j)" side="top" asChild>
 					<Button
 						variant="secondary"

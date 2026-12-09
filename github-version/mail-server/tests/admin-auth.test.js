@@ -75,8 +75,11 @@ test('a verified non-admin cannot become admin using any identity header', async
     const response = await request(t, { token, headers: spoofedHeaders, path });
     assert.equal(response.status, 403);
   }
+  // An Access account not named on this deployment is not an actor: a policy
+  // broader than ADMIN_EMAILS must not become read access to every mailbox.
   const read = await request(t, { token, headers: spoofedHeaders, method: 'GET' });
-  assert.deepEqual(await read.json(), { email: 'viewer@example.test', role: 'viewer' });
+  assert.equal(read.status, 403);
+  assert.deepEqual(await read.json(), { success: false, error: { code: 'ERROR', message: 'Admin identity is required' } });
 });
 
 test('verified administrators retain access and signed audit attribution', async (t) => {

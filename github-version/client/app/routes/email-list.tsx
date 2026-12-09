@@ -20,7 +20,7 @@ import {
 } from "@phosphor-icons/react";
 import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { useParams } from "react-router";
+import { Link, useParams, useSearchParams } from "react-router";
 import { useMailboxParams } from "~/hooks/useMailboxParams";
 import { Folders } from "shared/folders";
 import { formatListDate } from "shared/dates";
@@ -36,6 +36,8 @@ import {
 } from "~/queries/emails";
 import { useFolders } from "~/queries/folders";
 import { useSeedCampaignSamples } from "~/queries/campaign-demo";
+import { syncSummary } from "~/lib/pipeline";
+import { useReadOnlyLogin, useSyncOutlook } from "~/queries/pipeline";
 import { queryKeys } from "~/queries/keys";
 import { useUIStore } from "~/hooks/useUIStore";
 import type { Email } from "~/types";
@@ -116,17 +118,80 @@ function EmailListSkeleton() {
 	);
 }
 
+// An Inbox nothing was read into yet. In the build that reads Outlook this is
+// the first thing seen after signing in: where the mail comes from, and how to read it now.
+	function ListFailed({ onRetry }: { onRetry: () => void }) {
+		return (
+			<div className="flex flex-col items-center justify-center px-6 py-24 text-center">
+				<h3 className="mb-1.5 text-base font-semibold text-kumo-default">메일 목록을 불러오지 못했습니다</h3>
+				<p className="mb-5 max-w-xs text-sm text-kumo-subtle">
+					연결을 확인한 뒤 다시 시도해 주세요. 메일이 없는 것이 아닙니다.
+				</p>
+				<Button variant="primary" size="sm" onClick={onRetry}>다시 시도</Button>
+			</div>
+		);
+	}
+
+	function UnreadInbox({ readOnly, onSync, syncing, settingsHref }: {
+	readOnly: boolean;
+	onSync: () => void;
+	syncing: boolean;
+	settingsHref: string;
+}) {
+	return (
+		<div className="flex flex-col items-center justify-center px-6 py-24 text-center">
+			<div className="mb-4"><TrayIcon size={48} weight="thin" className="text-kumo-subtle" /></div>
+			<h3 className="mb-1.5 text-base font-semibold text-kumo-default">Outlook에서 가져온 메일이 아직 없습니다</h3>
+			<p className="mb-5 max-w-xs text-sm text-kumo-subtle">
+				{readOnly
+					? "관리자가 Microsoft 365를 연결하면 고객 메일이 여기에 표시됩니다."
+					: "Microsoft 365의 받은편지함을 읽으면 고객 메일이 여기에 표시됩니다. 지금 읽거나 설정에서 연결을 확인하세요."}
+			</p>
+			{!readOnly && (
+				<div className="flex flex-wrap justify-center gap-2">
+					<Button
+						variant="primary"
+						size="sm"
+						icon={<ArrowsClockwiseIcon size={16} className={syncing ? "animate-spin" : ""} />}
+						onClick={onSync}
+						disabled={syncing}
+					>
+						{syncing ? "읽는 중…" : "Outlook에서 지금 가져오기"}
+					</Button>
+					<Link
+						to={settingsHref}
+						className="rounded-lg border border-kumo-line bg-kumo-base px-3 py-1.5 text-sm font-medium text-kumo-default no-underline hover:bg-kumo-tint"
+					>
+						연결 설정 보기
+					</Link>
+				</div>
+			)}
+		</div>
+	);
+}
+
 function FolderEmptyState({
 	folder,
 	onCompose,
 	onSeedSamples,
 	seeding,
+	readOnly,
+	onSync,
+	syncing,
+	settingsHref,
 }: {
 	folder?: string;
 	onCompose: () => void;
 	onSeedSamples: () => void;
 	seeding: boolean;
+	readOnly: boolean;
+	onSync: () => void;
+	syncing: boolean;
+	settingsHref: string;
 }) {
+	if (capabilities.requestPipeline && folder === Folders.INBOX) {
+		return <UnreadInbox readOnly={readOnly} onSync={onSync} syncing={syncing} settingsHref={settingsHref} />;
+	}
 	const config = (folder && FOLDER_EMPTY_STATES[folder]) || {
 		icon: (
 			<EnvelopeSimpleIcon size={48} weight="thin" className="text-kumo-subtle" />
@@ -145,7 +210,7 @@ function FolderEmptyState({
 			<p className="text-sm text-kumo-subtle max-w-xs mb-5">
 				{config.description}
 			</p>
-			{(folder === Folders.INBOX || showCompose) && (
+			{!readOnly && (folder === Folders.INBOX || showCompose) && (
 				<div className="flex flex-wrap justify-center gap-2">
 					{folder === Folders.INBOX && (
 						<Button
@@ -175,7 +240,7 @@ function FolderEmptyState({
 }
 
 export default function EmailListRoute() {
-	const { mailboxId } = useMailboxParams();
+	const { mailboxId, mailboxSlug } = useMailboxParams();
 	const { folder } = useParams<{ folder: string }>();
 	const {
 		selectedEmailId,
@@ -185,11 +250,16 @@ export default function EmailListRoute() {
 		startCompose,
 	} = useUIStore();
 	const [page, setPage] = useState(1);
+	// A link from a request card, a to-do or the Operations page names the message to open.
+	const askedEmail = useSearchParams()[0].get("email");
 
 	const queryClient = useQueryClient();
 	const updateEmail = useUpdateEmail();
 	const markThreadRead = useMarkThreadRead();
 	const deleteEmail = useDeleteEmail();
+	// The approver's login changes nothing: not the read state of a message, and not what is read into the Inbox.
+	const readOnly = useReadOnlyLogin();
+	const { sync } = useSyncOutlook(mailboxId ?? "");
 
 	const params = useMemo(
 		() => ({
@@ -200,10 +270,12 @@ export default function EmailListRoute() {
 		[folder, page],
 	);
 
-	const {
-		data: emailData,
-		isFetching: isRefreshing,
-	} = useEmails(mailboxId, params, { refetchInterval: 30_000 });
+		const {
+			data: emailData,
+			isFetching: isRefreshing,
+			isError: listFailed,
+			refetch: refetchList,
+		} = useEmails(mailboxId, params, { refetchInterval: 30_000 });
 
 	const emails = emailData?.emails ?? [];
 	const totalCount = emailData?.totalCount ?? 0;
@@ -231,6 +303,28 @@ export default function EmailListRoute() {
 		}
 	}, [mailboxId, folder, closePanel]);
 
+		// The effect above closes the panel on arrival, so the message a link named is opened after it.
+		useEffect(() => {
+			if (askedEmail) selectEmail(askedEmail);
+		}, [askedEmail, selectEmail]);
+		// Opening, including a link, marks the thread read once the login is known. Unknown stays read-only.
+		const openedRef = useRef("");
+		useEffect(() => {
+			if (!mailboxId || readOnly || !selectedEmailId) return;
+			const email = emails.find((item) => item.id === selectedEmailId);
+			if (!email) return;
+			const unread = email.thread_unread_count !== undefined ? email.thread_unread_count > 0 : !email.read;
+			if (!unread) return;
+			const key = `${email.id}:${email.thread_unread_count ?? 0}`;
+			if (openedRef.current === key) return;
+			openedRef.current = key;
+			if (email.thread_id && email.thread_count && email.thread_count > 1) {
+				markThreadRead.mutate({ mailboxId, threadId: email.thread_id });
+			} else {
+				updateEmail.mutate({ mailboxId, id: email.id, data: { read: true } });
+			}
+		}, [emails, mailboxId, markThreadRead, readOnly, selectedEmailId, updateEmail]);
+
 	const toggleStar = (e: React.MouseEvent, email: Email) => {
 		e.preventDefault();
 		e.stopPropagation();
@@ -246,7 +340,7 @@ export default function EmailListRoute() {
 		e.preventDefault();
 		e.stopPropagation();
 		if (mailboxId) {
-			const confirmed = window.confirm("Are you sure you want to delete this email?");
+				const confirmed = window.confirm("이 메일을 삭제할까요? 삭제한 메일은 되살릴 수 없습니다.");
 			if (!confirmed) return;
 			deleteEmail.mutate({ mailboxId, id: emailId });
 			if (selectedEmailId === emailId) closePanel();
@@ -279,6 +373,17 @@ export default function EmailListRoute() {
 		});
 	};
 
+	const handleSyncOutlook = () => {
+		if (!mailboxId) return;
+		sync.mutate(undefined, {
+			onSuccess: (result) => toastManager.add({ title: syncSummary(result) }),
+			onError: (err) => toastManager.add({
+				title: err instanceof Error ? err.message : "Outlook을 읽지 못했습니다. 설정에서 연결을 확인해 주세요.",
+				variant: "error",
+			}),
+		});
+	};
+
 	// Thread-aware helpers
 	const hasUnread = (email: Email): boolean => {
 		if (email.thread_unread_count !== undefined) {
@@ -287,23 +392,9 @@ export default function EmailListRoute() {
 		return !email.read;
 	};
 
-	const handleRowClick = (email: Email) => {
-		selectEmail(email.id);
-		if (mailboxId && hasUnread(email)) {
-			if (email.thread_id && email.thread_count && email.thread_count > 1) {
-				markThreadRead.mutate({
-					mailboxId,
-					threadId: email.thread_id,
-				});
-			} else {
-				updateEmail.mutate({
-					mailboxId,
-					id: email.id,
-					data: { read: true },
-				});
-			}
-		}
-	};
+		const handleRowClick = (email: Email) => {
+			selectEmail(email.id);
+		};
 
 	const resolveParticipantName = (p: string): string => {
 		const trimmed = p.trim();
@@ -341,7 +432,7 @@ export default function EmailListRoute() {
 								disabled={isRefreshing}
 								className="text-sm text-kumo-subtle mr-2 hidden sm:inline cursor-pointer hover:text-kumo-default transition-colors bg-transparent border-0 p-0 disabled:opacity-50 disabled:cursor-default"
 							>
-								{totalCount} conversation{totalCount !== 1 ? "s" : ""}
+									메일 {totalCount}건
 							</button>
 						)}
 						<Tooltip
@@ -369,7 +460,9 @@ export default function EmailListRoute() {
 
 				{/* Email rows */}
 				<div className="flex-1 overflow-y-auto">
-				{isRefreshing && emails.length === 0 ? (
+					{listFailed && emails.length === 0 ? (
+						<ListFailed onRetry={() => { void refetchList(); }} />
+					) : isRefreshing && emails.length === 0 ? (
 					<EmailListSkeleton />
 				) : emails.length > 0 ? (
 						<div>
@@ -402,11 +495,13 @@ export default function EmailListRoute() {
 										{/* Star */}
 										<button
 											type="button"
-											className="shrink-0 p-0.5 bg-transparent border-0 cursor-pointer"
-											onClick={(e) => {
-												e.stopPropagation();
-												toggleStar(e, email);
-											}}
+												aria-label={email.starred ? "별표 해제" : "별표"}
+												disabled={readOnly}
+												className="inline-flex h-6 w-6 shrink-0 items-center justify-center bg-transparent border-0 cursor-pointer disabled:cursor-default"
+												onClick={(e) => {
+													e.stopPropagation();
+													if (!readOnly) toggleStar(e, email);
+												}}
 										>
 											<StarIcon
 												size={16}
@@ -473,7 +568,8 @@ export default function EmailListRoute() {
 									</div>
 
 										{/* Hover actions */}
-										<div className="hidden group-hover:flex items-center shrink-0">
+										{/* Always present on touch; on desktop it fades in with the row. */}
+										<div className="flex items-center shrink-0 opacity-100 transition-opacity md:opacity-0 md:group-hover:opacity-100 md:group-focus-within:opacity-100">
 											<Tooltip content={email.read ? "Mark unread" : "Mark read"} asChild>
 												<Button
 													variant="ghost"
@@ -513,6 +609,10 @@ export default function EmailListRoute() {
 							onCompose={() => startCompose()}
 							onSeedSamples={handleSeedSamples}
 							seeding={seedSamples.isPending}
+							readOnly={readOnly}
+							onSync={handleSyncOutlook}
+							syncing={sync.isPending}
+							settingsHref={mailboxSlug ? `/mailbox/${mailboxSlug}/settings` : "/"}
 						/>
 					)}
 				</div>

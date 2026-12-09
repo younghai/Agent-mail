@@ -3,6 +3,8 @@
 > **대상**: 운영 중인 Docker 기반 mail-server + ai-agent 마이크로서비스
 > **핵심 목표**: `docker compose up --build` 한 줄로 로컬 전체 기동 → 프로덕션 Kubernetes 전환
 
+> **먼저 읽으세요.** 이 문서는 **레거시 Docker/Kubernetes 경로**를 설명합니다. 현재 저장소의 운영 배포는 **Replit Autoscale**이며, 그 절차·환경변수·마이그레이션 단계는 최상위 [`README.md`](../README.md) §8과 §2.4에 있습니다. Docker 경로는 개발/보존용입니다. Docker 이미지의 기본 포트는 5000이고, `docker-compose.yml`은 서비스에 `PORT=8080`을 명시합니다.
+
 ---
 
 ## 1. 사전 준비

@@ -33,7 +33,12 @@ export function createAdminAuth({ isLocal = false, teamDomain = '', policyAud = 
         return sendError(res, 403, 'Invalid or expired Access token');
       }
     }
-    const role = (local && allowed.length === 0) || (email && allowed.includes(email)) ? 'admin' : 'viewer';
+    const listed = email !== '' && allowed.includes(email);
+    const role = (local && allowed.length === 0) || listed ? 'admin' : 'viewer';
+    // A verified Access account that is not named on this deployment is not an
+    // actor at all: an Access policy broader than ADMIN_EMAILS must not become
+    // read access to every mailbox.
+    if (!local && email && !listed) email = '';
     res.locals.adminActor = { email, role };
     return next();
   };

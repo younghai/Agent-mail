@@ -13,13 +13,13 @@ export default function NotFoundRoute() {
 		<div className="flex items-center justify-center min-h-screen">
 			<Empty
 				icon={<WarningIcon size={48} className="text-kumo-inactive" />}
-				title="404 -- Page Not Found"
-				description="The page you're looking for doesn't exist."
-				contents={
-					<Button variant="primary" size="sm" onClick={() => navigate("/")}>
-						Go Home
-					</Button>
-				}
+					title="페이지를 찾을 수 없습니다"
+					description="주소가 없거나 옮겨졌습니다."
+					contents={
+						<Button variant="primary" size="sm" onClick={() => navigate("/")}>
+							처음으로
+						</Button>
+					}
 			/>
 		</div>
 	);

@@ -34,4 +34,23 @@ export const queryKeys = {
 		metrics: (mailboxId: string, window: string) =>
 			["sla", mailboxId, window] as const,
 	},
+	pipeline: {
+		all: (mailboxId: string) => ["pipeline", mailboxId] as const,
+		conversation: (mailboxId: string, threadId: string) =>
+			["pipeline", mailboxId, "conversation", threadId] as const,
+		approvals: (mailboxId: string, status: string, page: number) =>
+			["pipeline", mailboxId, "approvals", status, page] as const,
+		approval: (mailboxId: string, cardId: string) =>
+			["pipeline", mailboxId, "approval", cardId] as const,
+		report: (mailboxId: string, params: Record<string, string>) =>
+			["pipeline", mailboxId, "report", params] as const,
+		requestCards: (mailboxId: string, params: Record<string, string>) =>
+			["pipeline", mailboxId, "request-cards", params] as const,
+		usage: (mailboxId: string, params: Record<string, string>) =>
+			["pipeline", mailboxId, "usage", params] as const,
+		contacts: (mailboxId: string) => ["pipeline", mailboxId, "contacts"] as const,
+		aiSettings: (mailboxId: string) => ["pipeline", mailboxId, "ai-settings"] as const,
+		intake: (mailboxId: string) => ["pipeline", mailboxId, "intake"] as const,
+	},
+	session: ["auth", "session"] as const,
 };

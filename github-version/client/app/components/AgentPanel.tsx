@@ -2,13 +2,12 @@
 // Licensed under the Apache 2.0 license found in the LICENSE file or at:
 //     https://opensource.org/licenses/Apache-2.0
 
-import { Badge, Button, Empty, Loader, Tooltip } from "@cloudflare/kumo";
+import { Badge, Button, Loader, Tooltip } from "@cloudflare/kumo";
 import {
 	ArrowUpIcon,
 	ChatCircleIcon,
 	CheckCircleIcon,
 	FileIcon,
-	MagnifyingGlassIcon,
 	RobotIcon,
 	ThumbsDownIcon,
 	ThumbsUpIcon,
@@ -36,7 +35,6 @@ const TAB_DEFS: ReadonlyArray<{
 	icon: React.ReactNode;
 }> = [
 	{ id: "conversation", label: "Chat", icon: <ChatCircleIcon size={14} weight="regular" /> },
-	{ id: "analysis", label: "Analysis", icon: <MagnifyingGlassIcon size={14} weight="regular" /> },
 	{ id: "drafts", label: "Drafts", icon: <FileIcon size={14} weight="regular" /> },
 	{ id: "verification", label: "Verify", icon: <CheckCircleIcon size={14} weight="regular" /> },
 ];
@@ -124,6 +122,18 @@ export default function AgentPanel() {
 	useEffect(() => {
 		inputRef.current?.focus();
 	}, []);
+
+	// A chat session belongs to one mailbox. Keeping it while the operator moves
+	// to another mailbox would send the old session id to the new mailbox.
+	useEffect(() => {
+		abortRef.current?.abort();
+		setMessages([]);
+		setInputValue("");
+		setIsStreaming(false);
+		setFeedbackByMsg({});
+		sessionIdRef.current = null;
+	}, [mailboxId]);
+
 
 	// Tick every 250ms while streaming so the elapsed-time / tokens-per-second
 	// readout updates smoothly. No-op when idle.
@@ -407,20 +417,6 @@ export default function AgentPanel() {
 					className="flex-1 overflow-y-auto"
 				>
 					<DraftsPanel mailboxId={mailboxId} />
-				</div>
-			)}
-
-			{agentPanelTab === "analysis" && (
-				<div
-					role="tabpanel"
-					id="agent-panel-analysis"
-					className="flex-1 flex items-center justify-center px-4 py-6 overflow-y-auto"
-				>
-					<Empty
-						icon={<MagnifyingGlassIcon size={32} className="text-kumo-inactive" />}
-						title="Email analysis"
-						description="Open an email to see summary, sentiment, and key entities."
-					/>
 				</div>
 			)}
 

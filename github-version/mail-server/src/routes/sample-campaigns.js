@@ -1,15 +1,19 @@
+// The nine sample scenarios, loaded into an empty Inbox so the review flow can
+// be tried before a customer's mail arrives, and the fixed review that goes with
+// them: a requirements list, one reply draft and a campaign draft. A customer's
+// own mail never comes here; it is worked on by the four steps of its conversation.
 import {
   DEMO_CAMPAIGNS, demoBody, demoEmailHtml, escapeHtml, stableDemoId, findDemo,
   buildWorkspace, validateRequirements, validateReply, makeCampaign, normalizedOverrides,
-} from '../../../client/shared/campaign-demo.js';
+} from '../lib/campaign-demo.js';
 
 const base = '/api/v1/mailboxes/:mailboxId/emails/:emailId/campaign-workspace';
 const CODE_BY_STATUS = { 400: 'VALIDATION_ERROR', 404: 'NOT_FOUND', 422: 'DEMO_ONLY' };
-// The envelope every other route and the global handler answer with.
 const fail = (res, status, message) => res.status(status).json({ success: false, error: { code: CODE_BY_STATUS[status], message } });
 const html = (body) => `<div style="white-space:pre-wrap">${escapeHtml(body)}</div>`;
 
-export function registerCampaignDemoRoutes(app, { query, pool }) {
+
+export function registerSampleCampaignRoutes(app, { query, pool }) {
   app.post('/api/v1/mailboxes/:mailboxId/demo-campaigns/seed', async (req, res) => {
     if (req.body?.refreshContent !== undefined && typeof req.body.refreshContent !== 'boolean') {
       return fail(res, 400, 'refreshContent는 true 또는 false여야 합니다.');
@@ -64,7 +68,8 @@ export function registerCampaignDemoRoutes(app, { query, pool }) {
       [emailId, mailboxId],
     );
     if (!email) return { status: 404, error: '메일을 찾을 수 없습니다.' };
-    if (!findDemo(email)) return { status: 422, error: '이 기능은 가상 캠페인 메일용 데모입니다. 실제 메일 AI 분석은 별도로 연결해야 합니다.' };
+    // A customer's mail is not run here: its conversation has the four steps.
+    if (!findDemo(email)) return { status: 422, error: '가상 캠페인 메일용 데모입니다. 실제 메일은 대화를 열어 네 단계를 실행해 주세요.' };
     return { email };
   }
 

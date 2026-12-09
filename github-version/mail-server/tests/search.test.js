@@ -40,6 +40,13 @@ test('operators narrow the search on their own and cannot be smuggled through a 
   message({ q: 'x'.repeat(501) });
 });
 
+test('a folder name is matched in the stored case, not the typed one', () => {
+  assert.deepEqual(build({ folder: 'Inbox' }), {
+    where: 'e.mailbox_id = $1 AND e.folder_id IN (SELECT id FROM folders WHERE mailbox_id = $2 AND (slug = $3 OR LOWER(name) = $4))',
+    params: ['mailbox-1', 'mailbox-1', 'Inbox', 'inbox'],
+  });
+});
+
 test('malformed or empty searches are rejected before any query runs', () => {
   message({});
   message({ is_read: 'maybe' });

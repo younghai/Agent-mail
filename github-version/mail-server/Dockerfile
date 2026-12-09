@@ -6,6 +6,6 @@ COPY mail-server/package.json mail-server/package.json
 RUN pnpm install --frozen-lockfile --filter agentic-inbox-mail-server --prod
 COPY mail-server ./mail-server
 WORKDIR /app/mail-server
-EXPOSE 8080
+EXPOSE 5000
 USER node
 CMD ["node", "src/index.js"]

@@ -4,6 +4,7 @@
 
 import EmailAttachmentList from "~/components/EmailAttachmentList";
 import EmailIframe from "~/components/EmailIframe";
+import OutlookAttachments from "~/components/email-panel/OutlookAttachments";
 import SegmentBadge from "~/components/SegmentBadge";
 import { formatDetailDate, rewriteInlineImages } from "~/lib/utils";
 import type { Email } from "~/types";
@@ -14,6 +15,9 @@ interface SingleMessageViewProps {
 	mailboxId?: string;
 	segment?: Segment;
 	onPreviewImage: (url: string, filename: string) => void;
+	/** Where a card's citation jumps to. */
+	anchorId?: string;
+	highlighted?: boolean;
 }
 
 export default function SingleMessageView({
@@ -21,9 +25,11 @@ export default function SingleMessageView({
 	mailboxId,
 	segment,
 	onPreviewImage,
+	anchorId,
+	highlighted,
 }: SingleMessageViewProps) {
 	return (
-		<div className="flex flex-col h-full">
+		<div id={anchorId} className={`flex h-full scroll-mt-2 flex-col transition-colors duration-700 ${highlighted ? "bg-kumo-tint" : ""}`}>
 			<div className="px-4 py-4 border-b border-kumo-line md:px-6">
 				<div className="flex items-center justify-between gap-3">
 					<div className="flex items-center gap-2.5 min-w-0">
@@ -63,6 +69,7 @@ export default function SingleMessageView({
 				className="px-4 py-3 border-t border-kumo-line shrink-0 md:px-6"
 				showHeading
 			/>
+			<OutlookAttachments email={email} mailboxId={mailboxId} className="px-4 py-3 border-t border-kumo-line shrink-0 md:px-6" />
 		</div>
 	);
 }

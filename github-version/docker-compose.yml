@@ -44,6 +44,7 @@ services:
       - "127.0.0.1:5174:8080"
     environment:
       - NODE_ENV=local
+      - PORT=8080
       - DATABASE_URL=postgresql://agentic:${POSTGRES_PASSWORD:-agentic-local-change-me}@postgres:5432/agentic_inbox
       - REDIS_URL=redis://redis:6379
       - AI_AGENT_URL=http://ai-agent:8000

@@ -4,13 +4,19 @@
 
 import { Banner, Button, Input } from "@cloudflare/kumo";
 import { FloppyDiskIcon, PaperPlaneTiltIcon, XIcon } from "@phosphor-icons/react";
+import { useEffect } from "react";
 import { useParams } from "react-router";
 import { useMailboxParams } from "~/hooks/useMailboxParams";
 import { useComposeForm } from "~/hooks/useComposeForm";
 import { capabilities } from "~/lib/capabilities";
 import RichTextEditor from "./RichTextEditor";
 
-export default function ComposePanel() {
+export default function ComposePanel({ insideDialog = false, onRegisterClose }: {
+	/** The dialog around it already handles Escape and focus. */
+	insideDialog?: boolean;
+	/** Lets the dialog ask this composer to close, with the same confirmation. */
+	onRegisterClose?: (close: () => void) => void;
+}) {
 	const { folder } = useParams<{ folder: string }>();
 	const { mailboxId } = useMailboxParams();
 
@@ -33,10 +39,28 @@ export default function ComposePanel() {
 		formTitle,
 		handleSaveDraft,
 		handleSend,
-		closeCompose,
 		closePanel,
 		autosaveStatus,
+		requestClose,
 	} = useComposeForm(mailboxId, folder);
+
+	useEffect(() => {
+		onRegisterClose?.(requestClose);
+	}, [onRegisterClose, requestClose]);
+
+	// Inline composer: Escape leaves only when the focus is not in a field, and
+	// asks before discarding anything typed.
+	useEffect(() => {
+		if (insideDialog) return;
+		const onKeyDown = (event: KeyboardEvent) => {
+			if (event.key !== "Escape" || event.defaultPrevented) return;
+			const target = event.target;
+			if (target instanceof HTMLElement && (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.isContentEditable)) return;
+			requestClose();
+		};
+		window.addEventListener("keydown", onKeyDown);
+		return () => window.removeEventListener("keydown", onKeyDown);
+	}, [insideDialog, requestClose]);
 
 	const autosaveLabel =
 		autosaveStatus === "saving"
@@ -59,7 +83,7 @@ export default function ComposePanel() {
 						shape="square"
 						size="sm"
 						icon={<XIcon size={18} />}
-						onClick={closeCompose}
+						onClick={requestClose}
 						disabled={isSending}
 						aria-label="Close compose"
 					/>
@@ -162,7 +186,7 @@ export default function ComposePanel() {
 				<div className="mt-auto px-4 py-3 border-t border-kumo-line bg-kumo-fill/30 shrink-0 md:px-6">
 					<div className="flex items-center justify-between">
 						<div className="flex items-center gap-3">
-							<Button type="button" variant="ghost" size="sm" onClick={closeCompose} disabled={isSending}>
+							<Button type="button" variant="ghost" size="sm" onClick={requestClose} disabled={isSending}>
 								Discard
 							</Button>
 							{autosaveLabel && (
@@ -177,7 +201,7 @@ export default function ComposePanel() {
 						</div>
 						<div className="flex items-center gap-2">
 							{!capabilities.sendMail && (
-								<span className="hidden text-xs text-kumo-subtle md:inline">
+								<span className="text-xs text-kumo-subtle">
 									이 환경에서는 메일을 보내지 않습니다. 작성한 내용은 초안으로 저장됩니다.
 								</span>
 							)}

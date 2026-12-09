@@ -370,8 +370,9 @@ test('admin writes are all-or-nothing, and one email becomes one task even when 
     await pool.end();
   }
   // A write that names a record which does not exist is the caller's mistake, not a server fault.
+  // The sentence is the one the page shows, so it is Korean like the rest of what a person reads here.
   const orphan = await call('/api/v1/admin/tasks', { method: 'POST', body: { ...task, title: 'orphan', clientId: randomUUID() } });
-  assert.deepEqual([orphan.status, orphan.body.error.code, orphan.body.error.message], [400, 'REFERENCED_NOT_FOUND', 'Referenced record not found']);
+  assert.deepEqual([orphan.status, orphan.body.error.code, orphan.body.error.message], [400, 'REFERENCED_NOT_FOUND', '연결하려는 항목을 찾을 수 없습니다.']);
   const before = (await tasksFor()).length;
   assert.equal((await call('/api/v1/admin/clients', { method: 'POST', body: { name: 'Third', company: 'Third Co' } })).status, 201);
   assert.equal((await tasksFor()).length, before);
@@ -521,16 +522,49 @@ test('every route the client calls answers on the shipped server, and the list o
     ['POST /api/v1/mailboxes/:x/emails/send', `${base}/emails/send`, message, 403],
     ['POST /api/v1/mailboxes/:x/test-autodraft', `${base}/test-autodraft`, { email_id: email.id }, 503],
     ['POST /api/v1/admin/agent-usage', '/api/v1/admin/agent-usage', { agentId: 'routes' }, 503],
+    // Outlook intake, the four steps, internal approval and the reports made from them. Nothing is
+    // connected on this server, so each route answers with its own refusal, or with an empty answer.
+    ['GET /api/v1/mailboxes/:x/ai', `${base}/ai`, undefined, 200],
+    ['PUT /api/v1/mailboxes/:x/ai', `${base}/ai`, { group: 'fast', provider: 'openai', model: 'gpt-4o-mini' }, 200],
+    ['POST /api/v1/mailboxes/:x/ai/check', `${base}/ai/check`, {}, 503],
+    ['GET /api/v1/mailboxes/:x/outlook', `${base}/outlook`, undefined, 200],
+    ['POST /api/v1/mailboxes/:x/outlook/sync', `${base}/outlook/sync`, {}, 503],
+    ['POST /api/v1/mailboxes/:x/outlook/resync', `${base}/outlook/resync`, {}, 503],
+    ['GET /api/v1/mailboxes/:x/outlook/conversation', `${base}/outlook/conversation?thread=AAQk-routes`, undefined, 503],
+    ['GET /api/v1/mailboxes/:x/outlook/attachments', `${base}/outlook/attachments?thread=AAQk-routes&message=in1`, undefined, 404],
+    ['GET /api/v1/mailboxes/:x/outlook/attachments/file', `${base}/outlook/attachments/file?thread=AAQk-routes&message=in1&attachment=f1`, undefined, 404],
+    ['POST /api/v1/mailboxes/:x/ai/run', `${base}/ai/run`, { thread: 'AAQk-routes', step: 'summarize' }, 503],
+    ['GET /api/v1/mailboxes/:x/ai/cards/:x', `${base}/ai/cards/${anyId}`, undefined, 404],
+    ['POST /api/v1/mailboxes/:x/ai/cards/:x/review', `${base}/ai/cards/${anyId}/review`, { state: 'reviewed', version: 1 }, 404],
+    ['POST /api/v1/mailboxes/:x/ai/cards/:x/todos', `${base}/ai/cards/${anyId}/todos`, { index: 0 }, 404],
+    ['GET /api/v1/mailboxes/:x/ai/cards/:x/output', `${base}/ai/cards/${anyId}/output`, undefined, 404],
+    ['GET /api/v1/mailboxes/:x/ai/cards/:x/output.json', `${base}/ai/cards/${anyId}/output.json`, undefined, 404],
+    ['GET /api/v1/mailboxes/:x/ai/approvals', `${base}/ai/approvals`, undefined, 200],
+    ['GET /api/v1/mailboxes/:x/ai/approvals/:x', `${base}/ai/approvals/${anyId}`, undefined, 404],
+    ['POST /api/v1/mailboxes/:x/ai/approvals/:x/submit', `${base}/ai/approvals/${anyId}/submit`, {}, 404],
+    ['POST /api/v1/mailboxes/:x/ai/approvals/:x/decide', `${base}/ai/approvals/${anyId}/decide`, { decision: 'approved' }, 404],
+    ['GET /api/v1/mailboxes/:x/reports', `${base}/reports`, undefined, 200],
+    ['GET /api/v1/mailboxes/:x/requests', `${base}/requests`, undefined, 200],
+    ['GET /api/v1/mailboxes/:x/usage', `${base}/usage`, undefined, 200],
+    ['GET /api/v1/mailboxes/:x/usage.csv', `${base}/usage.csv`, undefined, 200, 'not JSON'],
+    ['GET /api/v1/mailboxes/:x/contacts', `${base}/contacts`, undefined, 200],
     // Deletes last: they remove what the rows above still need.
     ['DELETE /api/v1/mailboxes/:x/emails/:x', `${base}/emails/${third.id}`, {}, 200],
     ['DELETE /api/v1/mailboxes/:x/folders/:x', `${base}/folders/${folder}`, {}, 200],
     ['DELETE /api/v1/mailboxes/:x', `/api/v1/mailboxes/${scratch}`, {}, 200],
   ];
-  for (const [shape, path, body, status] of table) {
+  for (const [shape, path, body, status, kind = 'JSON'] of table) {
     const response = await call(path, { method: shape.split(' ')[0], body });
     // A route that is missing answers with the framework's HTML, which does not parse as JSON.
-    assert.deepEqual([shape, response.status, response.body === null ? 'not JSON' : 'JSON'], [shape, status, 'JSON']);
+    assert.deepEqual([shape, response.status, response.body === null ? 'not JSON' : 'JSON'], [shape, status, kind]);
   }
+  // The one answer that is text: the usage spreadsheet, with its column names and a byte-order mark.
+  const csv = await fetch(`http://${host}${base}/usage.csv?period=day`, { headers: session });
+  assert.deepEqual([csv.status, csv.headers.get('content-type')], [200, 'text/csv; charset=utf-8']);
+  // Read as bytes: a decoder would take the mark off before it could be seen.
+  const bytes = new Uint8Array(await csv.arrayBuffer());
+  assert.deepEqual([...bytes.slice(0, 3)], [0xef, 0xbb, 0xbf], 'it starts with a byte-order mark, so a spreadsheet reads the Korean column names');
+  assert.equal(new TextDecoder('utf-8', { ignoreBOM: true }).decode(bytes), '\uFEFF"단계","제공업체","모델","저장 건수","대화 수","입력 토큰","출력 토큰","토큰 미보고 건"', 'the column names alone: a mailbox with nothing saved has no rows');
 
   // Both ways: nothing the client calls is left unexercised, and nothing stale stays in the table.
   const listed = new Set(table.map(([shape]) => shape));

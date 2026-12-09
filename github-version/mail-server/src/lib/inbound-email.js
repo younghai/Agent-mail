@@ -47,11 +47,13 @@ export async function upsertInboundEmail({ query, mailboxId, folderId, email }) 
 
   const id = email.id;
   const resolvedThread = email.thread_id || email.in_reply_to || dedupe.messageId || id;
+  // A provider that says when the mail arrived is believed; anything else is stored as now.
+  const receivedAt = email.received_at && !Number.isNaN(Date.parse(email.received_at)) ? new Date(email.received_at) : null;
   await query(
     `INSERT INTO emails
-       (id, mailbox_id, folder_id, thread_id, subject, sender, recipient, body_text, body_html,
-        message_id, in_reply_to, provider, provider_message_id)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, NULLIF($10, ''), $11, $12, NULLIF($13, ''))`,
+       (id, mailbox_id, folder_id, thread_id, subject, sender, sender_name, recipient, cc, body_text, body_html,
+        message_id, in_reply_to, provider, provider_message_id, email_date, received_at, is_read)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, NULLIF($12, ''), $13, $14, $15, $16, $16, COALESCE($17, false))`,
     [
       id,
       mailboxId,
@@ -59,13 +61,17 @@ export async function upsertInboundEmail({ query, mailboxId, folderId, email }) 
       resolvedThread,
       email.subject || '(No subject)',
       email.sender || '',
+      email.sender_name || '',
       email.recipient || '',
+      email.cc || '',
       email.body_text || '',
       email.body_html || '',
       dedupe.messageId,
       email.in_reply_to || null,
       dedupe.provider,
       dedupe.providerMessageId,
+      receivedAt || new Date(),
+      typeof email.is_read === 'boolean' ? email.is_read : null,
     ],
   );
   return { id, thread_id: resolvedThread, inserted: true };

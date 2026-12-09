@@ -24,22 +24,22 @@ export default function MailboxSplitView({
 			<div
 				className={`flex flex-col min-w-0 shrink-0 ${
 					isPanelOpen
-						? "hidden md:flex md:w-[380px] md:border-r md:border-kumo-line"
+							? "hidden lg:flex lg:w-[380px] lg:border-r lg:border-kumo-line"
 						: "w-full"
 				}`}
 			>
 				{children}
 			</div>
 			{isPanelOpen && (
-				<div className="flex-1 flex flex-col min-w-0 overflow-hidden w-full md:w-auto">
+					<div className="flex-1 flex flex-col min-w-0 overflow-hidden w-full lg:w-auto">
 					{isComposing && !selectedEmailId ? (
 						<ComposePanel />
 					) : isComposing && selectedEmailId ? (
-						<div className="flex flex-col h-full overflow-y-auto">
-							<ComposePanel />
-							<div className="border-t border-kumo-line">
-								<EmailPanel emailId={selectedEmailId} />
-							</div>
+						// Both panes get a definite height: percentage heights inside
+						// an auto-height scroller collapsed the composer or doubled it.
+						<div className="grid h-full min-h-0 grid-rows-[minmax(0,55%)_minmax(0,45%)] overflow-hidden">
+							<div className="min-h-0 overflow-hidden"><ComposePanel /></div>
+							<div className="min-h-0 overflow-hidden border-t border-kumo-line"><EmailPanel emailId={selectedEmailId} /></div>
 						</div>
 					) : selectedEmailId ? (
 						<EmailPanel emailId={selectedEmailId} />

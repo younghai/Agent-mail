@@ -1,5 +1,7 @@
+import 'dotenv/config';
 import express from 'express';
 import { fileURLToPath } from 'node:url';
+import { timingSafeEqual } from 'node:crypto';
 import cors from 'cors';
 import { v4 as uuidv4 } from 'uuid';
 import { initDb, query, pool, withTransaction } from './db.js';
@@ -23,9 +25,17 @@ import {
 import { CLIENT_STATUSES, TASK_PRIORITIES, TASK_STATUSES, TASK_TYPES, USAGE_STATUSES, isTerminalTaskStatus } from './lib/domain.js';
 import { createInboundSmtpServer } from './lib/inbound-smtp.js';
 import { sendEmail } from './lib/outbound-smtp.js';
+import { deliverAndStore } from './lib/send-mail.js';
 import { upsertInboundEmail } from './lib/inbound-email.js';
 import { registerCompatRoutes } from './routes/compat.js';
-import { registerCampaignDemoRoutes } from './routes/campaign-demo.js';
+import { createGraphIntake } from './routes/graph-intake.js';
+import { createGraphMail } from './routes/graph-mail.js';
+import { createAiApprovals } from './routes/ai-approvals.js';
+import { createAiReports } from './routes/ai-reports.js';
+import { createRequestPipeline } from './routes/request-pipeline.js';
+import { registerSampleCampaignRoutes } from './routes/sample-campaigns.js';
+import { registerAiRoutes } from './routes/ai.js';
+import { audit, auditToApi, calendarDay, clientToApi, findRequestCard, insertRequestCard, taskEventToApi, taskToApi } from './lib/admin.js';
 import {
   assertPlainObject,
   getBoundedPagination,
@@ -60,16 +70,21 @@ if (REPLIT_WEB_ENABLED) {
     store: createSessionStore(query),
     clientDir: fileURLToPath(new URL('../../client/build-replit/client/', import.meta.url)),
     password: process.env.INBOX_ADMIN_PASSWORD,
+    approverPassword: process.env.INBOX_APPROVER_PASSWORD || '',
     sessionSecret: process.env.SESSION_SECRET,
   });
 }
 if (!REPLIT_WEB_ENABLED) app.use(cors({
   origin(origin, callback) {
+    // A disallowed origin is refused by the browser when no CORS headers are
+    // sent; answering with an exception would turn it into a 500.
     if (!origin || CORS_ORIGINS.includes(origin)) return callback(null, true);
-    return callback(new Error('CORS origin not allowed'));
+    return callback(null, false);
   },
 }));
-app.use(express.json({ limit: '50mb' }));
+// A JSON body is form data and mail text, never an attachment. Attachments
+// arrive through Microsoft Graph; 5 MB is far more than any route here needs.
+app.use(express.json({ limit: '5mb' }));
 
 function requireLocalToken(req, res, next) {
   if (req.path === '/health' || req.path === '/ready') return next();
@@ -118,67 +133,20 @@ for (const name of ['id', 'emailId', 'attachmentId', 'clientId', 'taskId']) {
   app.param(name, (req, res, next, value) => (isUuid(value) ? next() : sendError(res, 404, 'Not found')));
 }
 
-function taskToApi(row) {
-  return {
-    id: row.id,
-    clientId: row.client_id,
-    title: row.title,
-    type: row.type,
-    status: row.status,
-    priority: row.priority,
-    owner: row.owner || '',
-    dueDate: row.due_date ? String(row.due_date).slice(0, 10) : '',
-    completion: row.completion,
-    mailboxId: row.mailbox_id || '',
-    requestEmailId: row.request_email_id || '',
-    issue: row.issue || '',
-    notes: row.notes || '',
-    createdAt: row.created_at,
-    updatedAt: row.updated_at,
-  };
+// A customer is found by the domain its people write from: mail from anyone
+// at that domain goes under the customer. Stored in lower case.
+function readDomain(body) {
+  const value = readString(body, 'domain', { max: 253 }).toLowerCase().replace(/\s+/g, '');
+  if (value && !/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$/.test(value)) {
+    validationError('domain must be a host name such as lg.com');
+  }
+  return value;
 }
 
-function clientToApi(row) {
-  return {
-    id: row.id,
-    name: row.name,
-    company: row.company,
-    email: row.email || '',
-    owner: row.owner || '',
-    status: row.status,
-    tags: Array.isArray(row.tags) ? row.tags : [],
-    notes: row.notes || '',
-    createdAt: row.created_at,
-    updatedAt: row.updated_at,
-  };
-}
-
-function taskEventToApi(row) {
-  return {
-    id: row.id,
-    taskId: row.task_id,
-    eventType: row.event_type,
-    fromStatus: row.from_status || '',
-    toStatus: row.to_status || '',
-    actorEmail: row.actor_email,
-    actorRole: row.actor_role,
-    metadata: row.metadata || {},
-    createdAt: row.created_at,
-  };
-}
-
-function auditToApi(row) {
-  return {
-    id: row.id,
-    entityType: row.entity_type,
-    entityId: row.entity_id,
-    action: row.action,
-    actorEmail: row.actor_email,
-    actorRole: row.actor_role,
-    before: row.before_json || null,
-    after: row.after_json || null,
-    createdAt: row.created_at,
-  };
+async function assertDomainFree(db, domain, exceptId = '') {
+  if (!domain) return;
+  const { rows } = await db('SELECT id FROM admin_clients WHERE domain = $1 AND id <> NULLIF($2, \'\')::uuid', [domain, exceptId]);
+  if (rows.length) validationError('이 도메인은 이미 다른 고객에게 등록되어 있습니다.');
 }
 
 function parseClientPayload(rawBody) {
@@ -187,11 +155,22 @@ function parseClientPayload(rawBody) {
     name: readString(body, 'name', { required: true, max: 160 }),
     company: readString(body, 'company', { required: true, max: 160 }),
     email: readEmail(body, 'email', { defaultValue: '', max: 320 }),
+    // Not sent at all (null) leaves a customer's domain as it is; an empty string clears it.
+    domain: body.domain === undefined ? null : readDomain(body),
     owner: readString(body, 'owner', { defaultValue: '', max: 160 }),
     status: readEnum(body, 'status', CLIENT_STATUSES, 'active'),
     tags: readTags(body),
     notes: readString(body, 'notes', { defaultValue: '', max: 5000 }),
   };
+}
+
+// The day comes back from the page as it was sent out (YYYY-MM-DD); anything else is refused here, not by the database.
+function readDueDate(body) {
+  const value = readString(body, 'dueDate', { defaultValue: '', max: 10 });
+  if (value && (value.length !== 10 || Number.isNaN(Date.parse(value)) || new Date(value).toISOString().slice(0, 10) !== value)) {
+    validationError('마감일은 비워 두거나 날짜로 적어 주세요.');
+  }
+  return value;
 }
 
 function parseTaskPayload(rawBody) {
@@ -204,7 +183,7 @@ function parseTaskPayload(rawBody) {
     status,
     priority: readEnum(body, 'priority', TASK_PRIORITIES, 'normal'),
     owner: readString(body, 'owner', { defaultValue: '', max: 160 }),
-    dueDate: readString(body, 'dueDate', { defaultValue: '', max: 10 }),
+    dueDate: readDueDate(body),
     completion: isTerminalTaskStatus(status) ? 100 : readInt(body, 'completion', { defaultValue: 0, min: 0, max: 100 }),
     mailboxId: readNullableUuid(body, 'mailboxId'),
     requestEmailId: readNullableUuid(body, 'requestEmailId'),
@@ -237,15 +216,6 @@ function parseAgentUsagePayload(rawBody) {
   };
 }
 
-// `db` is the transaction a caller is already inside, so the audit row commits with the change it describes.
-async function audit(entityType, entityId, action, actor, before, after, db = query) {
-  await db(
-    `INSERT INTO admin_audit_logs (entity_type, entity_id, action, actor_email, actor_role, before_json, after_json)
-     VALUES ($1, $2, $3, $4, $5, $6, $7)`,
-    [entityType, entityId, action, actor.email, actor.role, before ? JSON.stringify(before) : null, after ? JSON.stringify(after) : null]
-  );
-}
-
 if (!REPLIT_WEB_ENABLED) {
   app.use(requireLocalToken);
   app.use(createAdminAuth({
@@ -260,7 +230,19 @@ app.use('/api/v1/admin', (req, res, next) => {
   if (requireAdminRole(req, res, ['admin', 'manager', 'operator', 'viewer'])) next();
 });
 registerCompatRoutes(app, { query, uuidv4, sendEmail, sendError });
-registerCampaignDemoRoutes(app, { query, pool });
+registerSampleCampaignRoutes(app, { query, pool });
+registerAiRoutes(app, { query });
+const requestPipeline = createRequestPipeline({ query });
+requestPipeline.register(app);
+// Approvals, reports and the files read on request sit on the cards the steps save.
+const aiApprovals = createAiApprovals({ query });
+aiApprovals.register(app);
+createAiReports({ query, approvals: aiApprovals }).register(app);
+createGraphMail({ query }).register(app);
+// Reading the Inbox is opted into: nothing is read until GRAPH_SYNC_MINUTES names an interval.
+const graphIntake = createGraphIntake({ query, pool });
+graphIntake.register(app);
+graphIntake.startSchedule();
 
 // ---------- Config ----------
 app.get('/api/v1/config', async (req, res) => {
@@ -281,8 +263,8 @@ app.get('/api/v1/admin/overview', async (req, res) => {
     { rows: usageRows },
     { rows: aiJobRows },
   ] = await Promise.all([
-    query('SELECT * FROM admin_clients ORDER BY updated_at DESC'),
-    query('SELECT * FROM admin_tasks ORDER BY updated_at DESC'),
+    query('SELECT * FROM admin_clients ORDER BY updated_at DESC LIMIT 1000'),
+    query('SELECT * FROM admin_tasks ORDER BY updated_at DESC LIMIT 1000'),
     query('SELECT id, email, name FROM mailboxes WHERE is_active = true ORDER BY email'),
     query(`
       SELECT
@@ -366,6 +348,7 @@ app.get('/api/v1/admin/overview', async (req, res) => {
              folder_id,
              ROW_NUMBER() OVER (PARTITION BY COALESCE(thread_id, id::text) ORDER BY received_at DESC) AS rn
       FROM emails
+      WHERE received_at >= now() - interval '180 days'
     )
     SELECT COUNT(*)::int AS count
     FROM latest l
@@ -399,7 +382,7 @@ app.get('/api/v1/admin/overview', async (req, res) => {
         tasksByStatus: TASK_STATUSES.map((status) => ({ status, count: tasks.filter((task) => task.status === status).length })),
         tasksByClient: clients.map((client) => {
           const clientTasks = tasks.filter((task) => task.clientId === client.id);
-          const today = new Date().toISOString().slice(0, 10);
+          const today = calendarDay(new Date());
           return {
             clientId: client.id,
             clientName: client.company || client.name,
@@ -443,7 +426,7 @@ app.get('/api/v1/admin/overview', async (req, res) => {
 app.get('/api/v1/admin/clients', async (req, res) => {
   const actor = requireAdminRole(req, res, ['admin', 'manager', 'operator', 'viewer']);
   if (!actor) return;
-  const { rows } = await query('SELECT * FROM admin_clients ORDER BY updated_at DESC');
+  const { rows } = await query('SELECT * FROM admin_clients ORDER BY updated_at DESC LIMIT 1000');
   res.json({ success: true, data: rows.map(clientToApi) });
 });
 
@@ -476,6 +459,7 @@ app.get('/api/v1/admin/action-queue', async (req, res) => {
                ROW_NUMBER() OVER (PARTITION BY COALESCE(e.thread_id, e.id::text) ORDER BY e.received_at DESC) AS rn
         FROM emails e
         JOIN folders f ON f.id = e.folder_id
+        WHERE e.received_at >= now() - interval '180 days'
       )
       SELECT id, mailbox_id, subject, sender, recipient, received_at
       FROM latest
@@ -537,7 +521,7 @@ app.get('/api/v1/admin/clients/:clientId', async (req, res) => {
   if (!rows.length) return sendError(res, 404, 'Client not found');
   const client = clientToApi(rows[0]);
   const [{ rows: tasks }, { rows: audits }, emails] = await Promise.all([
-    query('SELECT * FROM admin_tasks WHERE client_id = $1 ORDER BY updated_at DESC', [client.id]),
+    query('SELECT * FROM admin_tasks WHERE client_id = $1 ORDER BY updated_at DESC LIMIT 500', [client.id]),
     query(`SELECT * FROM admin_audit_logs WHERE entity_type = 'client' AND entity_id = $1 ORDER BY created_at DESC LIMIT 50`, [client.id]),
     relatedEmails(client),
   ]);
@@ -553,7 +537,7 @@ app.get('/api/v1/admin/clients/:clientId', async (req, res) => {
         totalTasks: tasks.length,
         completedTasks: tasks.filter((task) => isTerminalTaskStatus(task.status)).length,
         openTasks: tasks.filter((task) => !isTerminalTaskStatus(task.status)).length,
-        overdueTasks: tasks.filter((task) => task.due_date && String(task.due_date).slice(0, 10) < new Date().toISOString().slice(0, 10) && !isTerminalTaskStatus(task.status)).length,
+        overdueTasks: tasks.filter((task) => task.due_date && calendarDay(task.due_date) < calendarDay(new Date()) && !isTerminalTaskStatus(task.status)).length,
       },
     },
   });
@@ -562,12 +546,13 @@ app.get('/api/v1/admin/clients/:clientId', async (req, res) => {
 app.post('/api/v1/admin/clients', async (req, res) => {
   const actor = requireAdminRole(req, res, ['admin', 'manager']);
   if (!actor) return;
-  const { name, company, email, owner, status, tags, notes } = parseClientPayload(req.body);
+  const { name, company, email, domain, owner, status, tags, notes } = parseClientPayload(req.body);
   const client = await withTransaction(async (tx) => {
+    await assertDomainFree(tx, domain);
     const { rows } = await tx(
-      `INSERT INTO admin_clients (name, company, email, owner, status, tags, notes)
-       VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING *`,
-      [name, company, email, owner, status, JSON.stringify(tags), notes]
+      `INSERT INTO admin_clients (name, company, email, domain, owner, status, tags, notes)
+       VALUES ($1, $2, $3, NULLIF($4, ''), $5, $6, $7, $8) RETURNING *`,
+      [name, company, email, domain || '', owner, status, JSON.stringify(tags), notes]
     );
     const created = clientToApi(rows[0]);
     await audit('client', created.id, 'create', actor, null, created, tx);
@@ -581,12 +566,15 @@ app.put('/api/v1/admin/clients/:clientId', async (req, res) => {
   if (!actor) return;
   const beforeRows = await query('SELECT * FROM admin_clients WHERE id = $1', [req.params.clientId]);
   if (!beforeRows.rows.length) return sendError(res, 404, 'Client not found');
-  const { name, company, email, owner, status, tags, notes } = parseClientPayload(req.body);
+  const { name, company, email, domain, owner, status, tags, notes } = parseClientPayload(req.body);
   const client = await withTransaction(async (tx) => {
+    if (domain) await assertDomainFree(tx, domain, req.params.clientId);
     const { rows } = await tx(
-      `UPDATE admin_clients SET name = $1, company = $2, email = $3, owner = $4, status = $5, tags = $6, notes = $7, updated_at = now()
+      `UPDATE admin_clients SET name = $1, company = $2, email = $3,
+         domain = CASE WHEN $9::text IS NULL THEN admin_clients.domain ELSE NULLIF($9, '') END,
+         owner = $4, status = $5, tags = $6, notes = $7, updated_at = now()
        WHERE id = $8 RETURNING *`,
-      [name, company, email, owner, status, JSON.stringify(tags), notes, req.params.clientId]
+      [name, company, email, owner, status, JSON.stringify(tags), notes, req.params.clientId, domain]
     );
     const updated = clientToApi(rows[0]);
     await audit('client', updated.id, 'update', actor, clientToApi(beforeRows.rows[0]), updated, tx);
@@ -602,7 +590,7 @@ app.get('/api/v1/admin/tasks', async (req, res) => {
   const where = [];
   if (req.query.status) { params.push(req.query.status); where.push(`status = $${params.length}`); }
   if (req.query.clientId) { params.push(req.query.clientId); where.push(`client_id = $${params.length}`); }
-  const { rows } = await query(`SELECT * FROM admin_tasks ${where.length ? `WHERE ${where.join(' AND ')}` : ''} ORDER BY updated_at DESC`, params);
+  const { rows } = await query(`SELECT * FROM admin_tasks ${where.length ? `WHERE ${where.join(' AND ')}` : ''} ORDER BY updated_at DESC LIMIT 1000`, params);
   res.json({ success: true, data: rows.map(taskToApi) });
 });
 
@@ -696,67 +684,19 @@ app.post('/api/v1/admin/requests/from-email', async (req, res) => {
   const { rows: emailRows } = await query('SELECT * FROM emails WHERE mailbox_id = $1 AND id = $2', [mailboxId, emailId]);
   if (!emailRows.length) return sendError(res, 404, 'Email not found');
   const email = emailRows[0];
-  const existingTask = async () => {
-    const { rows } = await query(
-      `SELECT * FROM admin_tasks
-       WHERE mailbox_id = $1 AND request_email_id = $2
-       ORDER BY updated_at DESC
-       LIMIT 1`,
-      [mailboxId, emailId],
-    );
-    return rows[0] ? taskToApi(rows[0]) : null;
-  };
-  const existing = await existingTask();
-  if (existing) return res.json({ success: true, data: existing, meta: { created: false, idempotent: true } });
-
-  const bodyText = String(email.body_text || '').replace(/\s+/g, ' ').trim();
-  const title = email.subject || bodyText.slice(0, 80) || 'Email request';
-  const issue = bodyText.slice(0, 240);
+  // One card per email. The lookup answers the common case at once; the unique
+  // index inside the insert is what keeps a race to one card.
+  const existing = await findRequestCard(query, mailboxId, emailId);
+  if (existing) return res.json({ success: true, data: taskToApi(existing), meta: { created: false, idempotent: true } });
+  const make = () => withTransaction((tx) => insertRequestCard(tx, { mailboxId, email, actor, owner, clientId }));
   try {
-    const task = await withTransaction(async (tx) => {
-      let resolvedClientId = clientId;
-      if (!resolvedClientId) {
-        const senderDomain = String(email.sender || '').split('@')[1] || 'unknown.local';
-        const company = senderDomain.split('.')[0] || senderDomain;
-        const { rows } = await tx(
-          `SELECT * FROM admin_clients WHERE LOWER(email) = LOWER($1) OR LOWER(company) = LOWER($2) LIMIT 1`,
-          [email.sender || '', company]
-        );
-        if (rows.length) {
-          resolvedClientId = rows[0].id;
-        } else {
-          const { rows: created } = await tx(
-            `INSERT INTO admin_clients (name, company, email, owner, status, tags, notes)
-             VALUES ($1, $2, $3, $4, 'active', '[]', 'Created from inbound email') RETURNING *`,
-            [company, company, email.sender || '', owner]
-          );
-          const client = clientToApi(created[0]);
-          resolvedClientId = client.id;
-          await audit('client', client.id, 'create_from_email', actor, null, client, tx);
-        }
-      }
-      const { rows } = await tx(
-        `INSERT INTO admin_tasks (client_id, title, type, status, priority, owner, completion, mailbox_id, request_email_id, issue, notes)
-         VALUES ($1, $2, 'request', 'triaged', 'normal', $3, 0, $4, $5, $6, $7)
-         RETURNING *`,
-        [resolvedClientId, title, owner, mailboxId, emailId, issue, `Created from email ${emailId}`]
-      );
-      const created = taskToApi(rows[0]);
-      await tx(
-        `INSERT INTO admin_task_events (task_id, event_type, to_status, actor_email, actor_role, metadata)
-         VALUES ($1, 'create_from_email', $2, $3, $4, $5)`,
-        [created.id, created.status, actor.email, actor.role, JSON.stringify({ mailboxId, emailId })]
-      );
-      await audit('task', created.id, 'create_from_email', actor, null, created, tx);
-      return created;
-    });
-    return res.status(201).json({ success: true, data: task });
+    const { task } = await make();
+    return res.status(201).json({ success: true, data: taskToApi(task) });
   } catch (error) {
-    // A concurrent request for the same email got there first; the unique index kept it to one task.
     if (error.code !== '23505') throw error;
-    const winner = await existingTask();
+    const winner = await findRequestCard(query, mailboxId, emailId);
     if (!winner) throw error;
-    return res.json({ success: true, data: winner, meta: { created: false, idempotent: true } });
+    return res.json({ success: true, data: taskToApi(winner), meta: { created: false, idempotent: true } });
   }
 });
 
@@ -818,6 +758,8 @@ app.put('/api/v1/mailboxes/:mailboxId', async (req, res) => {
   const actor = requireAdminRole(req, res, ['admin', 'manager']);
   if (!actor) return;
   const body = assertPlainObject(req.body);
+  // The settings are replaced as a whole. A request that names none is a mistake to refuse; clearing them is said with an empty object.
+  if (body.settings === undefined || body.settings === null) validationError('설정을 보내지 않았습니다. 비우려면 빈 설정({ })을 보내 주세요.');
   const settings = readSettings(body);
   await query('UPDATE mailboxes SET settings = $1, updated_at = now() WHERE id = $2', [JSON.stringify(settings), req.params.mailboxId]);
   res.json({ success: true });
@@ -839,6 +781,13 @@ app.delete('/api/v1/mailboxes/:mailboxId', async (req, res) => {
   res.json({ success: true });
 });
 
+// A folder is told apart by its name, so it has to have one.
+function readFolderName(body) {
+  const name = assertPlainObject(body).name;
+  if (typeof name !== 'string' || !name.trim()) validationError('폴더 이름을 입력해 주세요.');
+  return readString(body, 'name', { required: true, max: 80 });
+}
+
 // ---------- Emails ----------
 app.get('/api/v1/mailboxes/:mailboxId/emails', async (req, res) => {
   const { mailboxId } = req.params;
@@ -846,27 +795,40 @@ app.get('/api/v1/mailboxes/:mailboxId/emails', async (req, res) => {
   const pagination = getBoundedPagination(page, limit);
 
   // List rows carry a snippet, never the body; the panel fetches the full message.
+  // The thread figures are one pass over the conversation instead of three
+  // correlated subqueries for every row.
   let sql = `SELECT ${EMAIL_SUMMARY_COLUMNS},
-    (SELECT COUNT(*)::int FROM attachments a WHERE a.email_id = e.id) AS attachment_count,
-    (SELECT COUNT(*)::int FROM emails t WHERE t.thread_id = e.thread_id AND t.mailbox_id = e.mailbox_id) AS thread_count,
-    (SELECT COUNT(*)::int FROM emails t WHERE t.thread_id = e.thread_id AND t.mailbox_id = e.mailbox_id AND NOT t.is_read) AS thread_unread_count,
-    (SELECT string_agg(DISTINCT t.sender, ',' ORDER BY t.sender) FROM emails t WHERE t.thread_id = e.thread_id AND t.mailbox_id = e.mailbox_id) AS participants
-  FROM emails e WHERE e.mailbox_id = $1`;
+    COALESCE(att.count, 0)::int AS attachment_count,
+    COALESCE(ts.thread_count, 0)::int AS thread_count,
+    COALESCE(ts.thread_unread_count, 0)::int AS thread_unread_count,
+    ts.participants AS participants
+  FROM emails e
+  LEFT JOIN LATERAL (
+    SELECT COUNT(*)::int AS count FROM attachments a WHERE a.email_id = e.id
+  ) att ON true
+  LEFT JOIN LATERAL (
+    SELECT COUNT(*)::int AS thread_count,
+           COUNT(*) FILTER (WHERE NOT t.is_read)::int AS thread_unread_count,
+           string_agg(DISTINCT t.sender, ',' ORDER BY t.sender) AS participants
+      FROM emails t
+     WHERE t.thread_id = e.thread_id AND t.mailbox_id = e.mailbox_id
+  ) ts ON e.thread_id IS NOT NULL
+  WHERE e.mailbox_id = $1`;
   const params = [mailboxId];
   let countSql = 'SELECT COUNT(*) as count FROM emails WHERE mailbox_id = $1';
   const countParams = [mailboxId];
   let idx = 2;
 
   if (folder) {
-    const { rows: frows } = await query('SELECT id FROM folders WHERE mailbox_id = $1 AND (id::text = $2 OR slug = $2 OR name = $2)', [mailboxId, folder]);
+    const { rows: frows } = await query('SELECT id FROM folders WHERE mailbox_id = $1 AND (id::text = $2 OR slug = $2 OR LOWER(name) = LOWER($2))', [mailboxId, folder]);
     const folderId = frows[0]?.id;
-    if (folderId) {
-      sql += ` AND e.folder_id = $${idx}`;
-      countSql += ` AND folder_id = $${idx}`;
-      params.push(folderId);
-      countParams.push(folderId);
-      idx++;
-    }
+    // A folder that is not there holds nothing; listing the whole mailbox instead would look like the filter worked.
+    if (!folderId) return res.json({ success: true, data: { emails: [], totalCount: 0 } });
+    sql += ` AND e.folder_id = $${idx}`;
+    countSql += ` AND folder_id = $${idx}`;
+    params.push(folderId);
+    countParams.push(folderId);
+    idx++;
   }
   if (thread_id) {
     sql += ` AND e.thread_id = $${idx}`;
@@ -897,19 +859,22 @@ app.get('/api/v1/mailboxes/:mailboxId/emails', async (req, res) => {
 
 app.post('/api/v1/mailboxes/:mailboxId/emails', async (req, res) => {
   const { mailboxId } = req.params;
-  const { to, subject, html, text, thread_id } = req.body;
-  const id = uuidv4();
-  const [{ rows: sentRows }, { rows: mbRows }] = await Promise.all([
-    query('SELECT id FROM folders WHERE mailbox_id = $1 AND slug = $2', [mailboxId, 'sent']),
-    query('SELECT email FROM mailboxes WHERE id = $1', [mailboxId]),
-  ]);
-  const folderId = sentRows[0]?.id;
-  const senderEmail = mbRows[0]?.email || mailboxId;
-  await query(
-    `INSERT INTO emails (id, mailbox_id, folder_id, thread_id, subject, sender, recipient, body_html, body_text, email_date, is_read) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, now(), true)`,
-    [id, mailboxId, folderId, thread_id || id, subject, senderEmail, Array.isArray(to) ? to.join(', ') : to, html || '', text || '']
-  );
-  res.json({ success: true, data: { id, status: 'sent' } });
+  const { to, subject, html, text, thread_id, in_reply_to } = req.body;
+  if (typeof subject !== 'string' || !subject.trim()) return sendError(res, 400, 'subject is required');
+  const recipients = Array.isArray(to) ? to.filter((address) => typeof address === 'string' && address.trim()) : [];
+  if (!recipients.length && !(typeof to === 'string' && to.trim())) return sendError(res, 400, 'to is required');
+  // Delivered and stored once, by the same code the SMTP route uses. The old
+  // handler answered "sent" without sending anything.
+  const result = await deliverAndStore({
+    query, uuidv4, sendEmail, mailboxId,
+    to: recipients.length ? recipients : String(to).trim(),
+    subject: subject.trim(),
+    text: typeof text === 'string' ? text : '',
+    html: typeof html === 'string' ? html : '',
+    threadId: typeof thread_id === 'string' ? thread_id : undefined,
+    inReplyTo: typeof in_reply_to === 'string' ? in_reply_to : undefined,
+  });
+  res.json({ success: true, data: { id: result.id, status: 'sent', messageId: result.messageId } });
 });
 
 app.get('/api/v1/mailboxes/:mailboxId/emails/:id', async (req, res) => {
@@ -1040,14 +1005,14 @@ app.get('/api/v1/mailboxes/:mailboxId/folders', async (req, res) => {
 });
 
 app.post('/api/v1/mailboxes/:mailboxId/folders', async (req, res) => {
-  const { name } = req.body;
+  const name = readFolderName(req.body);
   const id = uuidv4();
   await query('INSERT INTO folders (id, mailbox_id, name, is_deletable) VALUES ($1, $2, $3, true)', [id, req.params.mailboxId, name]);
   res.json({ success: true, data: { id, name } });
 });
 
 app.put('/api/v1/mailboxes/:mailboxId/folders/:id', async (req, res) => {
-  const { name } = req.body;
+  const name = readFolderName(req.body);
   const result = await query('UPDATE folders SET name = $1 WHERE id = $2 AND mailbox_id = $3', [name, req.params.id, req.params.mailboxId]);
   if (!result.rowCount) return sendError(res, 404, 'Folder not found');
   res.json({ success: true });
@@ -1091,10 +1056,20 @@ app.get('/api/v1/mailboxes/:mailboxId/emails/:emailId/attachments/:attachmentId'
 });
 
 // ---------- Inbound Email Webhook ----------
+const timingSafeString = (left, right) => {
+  const a = Buffer.from(String(left));
+  const b = Buffer.from(String(right));
+  return a.length === b.length && timingSafeEqual(a, b);
+};
+
 app.post('/api/v1/webhooks/email', async (req, res) => {
+  // A webhook that injects mail is authenticated outside local development.
+  if (!WEBHOOK_SECRET && !IS_LOCAL_ENV) {
+    return res.status(503).json({ success: false, error: { code: 'SERVICE_NOT_CONFIGURED', message: '메일 수신 웹훅이 설정되지 않았습니다.' } });
+  }
   if (WEBHOOK_SECRET) {
     const provided = req.get('x-webhook-secret') || '';
-    if (provided !== WEBHOOK_SECRET) return sendError(res, 401, 'Invalid webhook secret');
+    if (!timingSafeString(provided, WEBHOOK_SECRET)) return sendError(res, 401, 'Invalid webhook secret');
   }
   const {
     mailbox_id,
@@ -1148,29 +1123,15 @@ app.post('/api/v1/mailboxes/:mailboxId/emails/send', async (req, res) => {
   const { to, subject, text, html, in_reply_to, thread_id } = req.body;
   if (!to || !subject) return sendError(res, 400, 'to and subject are required');
 
-  // mailbox 이메일 주소 조회
-  const { rows: mbRows } = await query('SELECT email FROM mailboxes WHERE id = $1', [mailboxId]);
-  const fromAddress = mbRows[0]?.email;
+  const result = await deliverAndStore({
+    query, uuidv4, sendEmail, mailboxId, to, subject,
+    text: typeof text === 'string' ? text : '',
+    html: typeof html === 'string' ? html : '',
+    threadId: typeof thread_id === 'string' ? thread_id : undefined,
+    inReplyTo: typeof in_reply_to === 'string' ? in_reply_to : undefined,
+  });
 
-  const info = await sendEmail({ from: fromAddress, to, subject, text, html, inReplyTo: in_reply_to });
-
-  // Sent 폴더에 저장
-  const { rows: folderRows } = await query(
-    'SELECT id FROM folders WHERE mailbox_id = $1 AND slug = $2',
-    [mailboxId, 'sent']
-  );
-  const folderId = folderRows[0]?.id;
-  if (folderId) {
-    const id = uuidv4();
-    const resolvedThread = thread_id || in_reply_to || id;
-    await query(
-      `INSERT INTO emails (id, mailbox_id, folder_id, thread_id, subject, sender, recipient, body_text, body_html, message_id)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`,
-      [id, mailboxId, folderId, resolvedThread, subject, fromAddress, to, text || '', html || '', info.messageId || null]
-    );
-  }
-
-  res.status(201).json({ success: true, data: { messageId: info.messageId } });
+  res.status(201).json({ success: true, data: { messageId: result.messageId } });
 });
 
 // ---------- AI Auto-draft trigger ----------
@@ -1189,6 +1150,7 @@ app.post('/api/v1/mailboxes/:mailboxId/test-autodraft', async (req, res) => {
         ...(LOCAL_SERVICE_TOKEN ? { Authorization: `Bearer ${LOCAL_SERVICE_TOKEN}` } : {}),
       },
       body: JSON.stringify({ email_id: emailId, sender: email.sender, subject: email.subject, thread_id: email.thread_id, body_text: email.body_text }),
+      signal: AbortSignal.timeout(AI_PROXY_TIMEOUT_MS),
     });
     const agentData = await agentRes.json();
     res.json({ success: true, data: { status: 'triggered', agentResponse: agentData } });
@@ -1233,6 +1195,10 @@ app.get('/api/v1/status', async (req, res) => {
 });
 
 // ---------- AI proxy routes ----------
+// A model answer is waited for, not forever: a hung agent must not hold a
+// request (and its connection) open without end.
+const AI_PROXY_TIMEOUT_MS = Number(process.env.AI_PROXY_TIMEOUT_MS || 120_000);
+
 app.post('/api/v1/mailboxes/:mailboxId/ai/chat', async (req, res) => {
   if (!(await ensureMailbox(req.params.mailboxId))) return sendError(res, 404, 'Mailbox not found');
   try {
@@ -1243,6 +1209,7 @@ app.post('/api/v1/mailboxes/:mailboxId/ai/chat', async (req, res) => {
         ...(LOCAL_SERVICE_TOKEN ? { Authorization: `Bearer ${LOCAL_SERVICE_TOKEN}` } : {}),
       },
       body: JSON.stringify(req.body),
+      signal: AbortSignal.timeout(AI_PROXY_TIMEOUT_MS),
     });
     if (!agentRes.ok) {
       const data = await agentRes.json().catch(() => ({}));
@@ -1271,6 +1238,7 @@ app.post('/api/v1/mailboxes/:mailboxId/ai/draft', async (req, res) => {
         ...(LOCAL_SERVICE_TOKEN ? { Authorization: `Bearer ${LOCAL_SERVICE_TOKEN}` } : {}),
       },
       body: JSON.stringify(req.body),
+      signal: AbortSignal.timeout(AI_PROXY_TIMEOUT_MS),
     });
     const data = await agentRes.json();
     res.status(agentRes.status).json(data);
@@ -1296,18 +1264,22 @@ app.get('/ready', async (req, res) => {
 // ---------- Global Error Handler ----------
 // Postgres's own words for two caller mistakes; anything else it raises is the server's.
 const CALLER_MISTAKES = {
-  23503: [400, 'REFERENCED_NOT_FOUND', 'Referenced record not found'],
-  23505: [409, 'ALREADY_EXISTS', 'A matching record already exists'],
+  23503: [400, 'REFERENCED_NOT_FOUND', '연결하려는 항목을 찾을 수 없습니다.'],
+  23505: [409, 'ALREADY_EXISTS', '같은 내용이 이미 있습니다. 이름을 다르게 해 주세요.'],
 };
 // eslint-disable-next-line no-unused-vars
 app.use((err, req, res, _next) => {
   const [mistakeStatus, mistakeCode, mistakeMessage] = CALLER_MISTAKES[err.code] || [];
   const status = err.status || err.statusCode || mistakeStatus || 500;
   // What the caller did wrong is spelled out; server faults keep their details out of the response.
+  // An error marked `expose` was written by this server for the caller (AI and
+  // storage states), so its own message and code are shown as they are.
   const message = err.code === 'STORAGE_NOT_CONFIGURED' ? '첨부파일용 영구 저장소가 아직 연결되지 않았습니다.' :
+    err.expose === true ? err.message :
     mistakeMessage || (NODE_ENV === 'production' && status >= 500 ? 'Internal server error' : (err.message || 'Unknown error'));
-  const code = err.status || err.statusCode ? (err.code || 'ERROR') : (mistakeCode || 'INTERNAL_ERROR');
-  console.error(`[${req.method}] ${req.path} →`, err);
+  const code = err.expose === true ? err.code :
+    err.status || err.statusCode ? (err.code || 'ERROR') : (mistakeCode || 'INTERNAL_ERROR');
+  console.error(`[${req.method}] ${req.path} →`, err.expose === true ? `${err.code} ${err.detail || err.message}` : err);
   res.status(status).json({ success: false, error: { code, message } });
 });
 
@@ -1315,7 +1287,8 @@ process.on('unhandledRejection', (reason) => {
   console.error('Unhandled rejection:', reason);
 });
 
-const PORT = process.env.PORT || 8080;
+// The Replit launcher and health check use 5000; the Dockerfile exposes the same.
+const PORT = process.env.PORT || 5000;
 
 async function main() {
   await initDb();

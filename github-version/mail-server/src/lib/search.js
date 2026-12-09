@@ -6,7 +6,8 @@ import { validationError } from './http.js';
 function text(query, name) {
   const value = query[name];
   if (value === undefined) return '';
-  if (typeof value !== 'string' || value.length > 500) validationError(`${name} must be a string of 500 characters or fewer`);
+  if (typeof value !== 'string') validationError('검색어와 조건은 글자로 적어 주세요.');
+  if (value.length > 500) validationError('검색어는 500자 이내로 줄여 주세요.');
   return value.trim();
 }
 
@@ -42,7 +43,8 @@ export function buildSearch(query) {
   }
   const folder = text(query, 'folder');
   if (folder) {
-    add('e.folder_id IN (SELECT id FROM folders WHERE mailbox_id = ? AND (slug = ? OR LOWER(name) = ?))', query.mailboxId, folder, folder);
+    // Slugs and names: the login's case is not the stored one.
+    add('e.folder_id IN (SELECT id FROM folders WHERE mailbox_id = ? AND (slug = ? OR LOWER(name) = ?))', query.mailboxId, folder, folder.toLowerCase());
   }
   for (const [name, column] of [['is_read', 'e.is_read'], ['is_starred', 'e.is_starred']]) {
     const value = flag(query, name);
@@ -55,6 +57,6 @@ export function buildSearch(query) {
   if (dateEnd) add('e.received_at < ?::timestamptz', dateEnd);
 
   // An empty search would list the whole mailbox while looking like a result set.
-  if (where.length === 1) validationError('Provide a search term (q) or a filter such as from, in or is');
+  if (where.length === 1) validationError('검색어를 입력하거나 from, in, is 같은 조건을 지정해 주세요.');
   return { where: where.join(' AND '), params };
 }

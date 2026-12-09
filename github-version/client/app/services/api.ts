@@ -13,6 +13,24 @@ import type {
 	Folder,
 	Mailbox,
 } from "~/types";
+import type {
+	AiCard,
+	AiChoice,
+	AiReport,
+	AiSettings,
+	ApprovalDetail,
+	ApprovalStatus,
+	ConversationState,
+	IntakeStatus,
+	OutlookAttachment,
+	ReportPeriod,
+	ReportRange,
+	SessionInfo,
+	StepAction,
+	StepGroup,
+	SyncResult,
+	UsageGroup,
+} from "~/types/pipeline";
 
 const REQUEST_TIMEOUT_MS = 30_000;
 
@@ -58,15 +76,26 @@ export async function request<T>(
 		const isServer = typeof window === "undefined";
 		const baseUrl = isServer ? import.meta.env.VITE_API_BASE_URL || "http://localhost:5174" : "";
 		const fullUrl = baseUrl ? `${baseUrl}${url}` : url;
-		const res = await fetch(fullUrl, {
-			...options,
-			signal,
-			headers: {
-				"Content-Type": "application/json",
-				...(localServiceToken ? { Authorization: `Bearer ${localServiceToken}` } : {}),
-				...(options.headers as Record<string, string>),
-			},
-		});
+			let res: Response;
+			try {
+				res = await fetch(fullUrl, {
+					...options,
+					signal,
+					headers: {
+						"Content-Type": "application/json",
+						...(localServiceToken ? { Authorization: `Bearer ${localServiceToken}` } : {}),
+						...(options.headers as Record<string, string>),
+					},
+				});
+			} catch (error) {
+				// A caller's own cancellation (TanStack Query) is passed through;
+				// our timeout is a timeout, not an unexplained abort.
+				if (options.signal?.aborted) throw error;
+				if (error instanceof DOMException && error.name === "AbortError") {
+					throw new ApiError(0, { error: { code: "TIMEOUT", message: "요청 시간이 초과되었습니다. 잠시 후 다시 시도해 주세요." } });
+				}
+				throw new ApiError(0, { error: { code: "NETWORK", message: "연결하지 못했습니다. 잠시 후 다시 시도해 주세요." } });
+			}
 
 		if (!res.ok) {
 			const error = new ApiError(res.status, await readJsonBody(res));
@@ -323,6 +352,69 @@ const api = {
 			starred: number;
 		}>>(`/api/v1/mailboxes/${mailboxId}/segments`),
 
+	// ---- Outlook intake, the four steps, internal approval and the reports made from them ----
+
+	/** Which login this is. Only the server of the Replit build answers it. */
+	getSession: () => get<SessionInfo>("/auth/session"),
+
+	// The Inbox index as Microsoft lists it, and where reading stands.
+	getOutlookStatus: (mailboxId: string) =>
+		get<IntakeStatus>(`/api/v1/mailboxes/${mailboxId}/outlook`),
+	syncOutlook: (mailboxId: string) =>
+		post<SyncResult>(`/api/v1/mailboxes/${mailboxId}/outlook/sync`, {}),
+	resyncOutlook: (mailboxId: string) =>
+		post<{ generation: number; bootstrapAfter: string; desyncReason: string | null }>(`/api/v1/mailboxes/${mailboxId}/outlook/resync`, {}),
+	// Opening a conversation reads it whole from Microsoft, with the cards made from it.
+	getConversation: (mailboxId: string, threadId: string, opts?: { signal?: AbortSignal }) =>
+		get<ConversationState>(`/api/v1/mailboxes/${mailboxId}/outlook/conversation`, { params: { thread: threadId }, signal: opts?.signal }),
+	listOutlookAttachments: (mailboxId: string, threadId: string, messageId: string) =>
+		get<{ attachments: OutlookAttachment[]; thread: string; message: string }>(`/api/v1/mailboxes/${mailboxId}/outlook/attachments`, {
+			params: { thread: threadId, message: messageId },
+		}),
+
+	// Which models a mailbox uses, and the monthly limit.
+	getAiSettings: (mailboxId: string) =>
+		get<AiSettings>(`/api/v1/mailboxes/${mailboxId}/ai`),
+	setAiChoice: (mailboxId: string, group: StepGroup, choice: AiChoice) =>
+		put<{ group: StepGroup } & AiChoice>(`/api/v1/mailboxes/${mailboxId}/ai`, { group, ...choice }),
+	checkAiConnection: (mailboxId: string, group?: StepGroup) =>
+		post<{ ok: true; provider: string; model: string; latencyMs: number }>(`/api/v1/mailboxes/${mailboxId}/ai/check`, group ? { group } : {}),
+
+	// The four steps. The same conversation, settings and step answer with the saved card;
+	// `again` asks for it on purpose with the settings in force.
+	runStep: (mailboxId: string, thread: string, step: StepAction, again = false) =>
+		post<{ card: AiCard; cached: boolean }>(`/api/v1/mailboxes/${mailboxId}/ai/run`, { thread, step, ...(again ? { again: true } : {}) }),
+	getCard: (mailboxId: string, cardId: string) =>
+		get<{ card: AiCard; messages: Email[] }>(`/api/v1/mailboxes/${mailboxId}/ai/cards/${encodeURIComponent(cardId)}`),
+	setCardReview: (mailboxId: string, cardId: string, input: { state: "in_progress" | "reviewed"; version: number }) =>
+		post<AiCard>(`/api/v1/mailboxes/${mailboxId}/ai/cards/${encodeURIComponent(cardId)}/review`, input),
+	addCardTodo: (mailboxId: string, cardId: string, index: number) =>
+		post<{ taskId: string; created: boolean }>(`/api/v1/mailboxes/${mailboxId}/ai/cards/${encodeURIComponent(cardId)}/todos`, { index }),
+
+	// Internal approval: sent up by the person who made the result, decided by someone else.
+	listApprovals: (mailboxId: string, status: ApprovalStatus | "superseded", page = 0) =>
+		get<{ items: AiCard[]; more: boolean; page: number; status: ApprovalStatus | "superseded"; label: string }>(`/api/v1/mailboxes/${mailboxId}/ai/approvals`, {
+			params: { status, page: String(page) },
+		}),
+	getApproval: (mailboxId: string, cardId: string) =>
+		get<ApprovalDetail>(`/api/v1/mailboxes/${mailboxId}/ai/approvals/${encodeURIComponent(cardId)}`),
+	submitApproval: (mailboxId: string, cardId: string) =>
+		post<AiCard>(`/api/v1/mailboxes/${mailboxId}/ai/approvals/${encodeURIComponent(cardId)}/submit`, {}),
+	decideApproval: (mailboxId: string, cardId: string, input: { decision: "approved" | "rejected"; reason?: string }) =>
+		post<AiCard>(`/api/v1/mailboxes/${mailboxId}/ai/approvals/${encodeURIComponent(cardId)}/decide`, input),
+
+	// Reports and usage count the same saved results.
+	getReport: (mailboxId: string, params: { period: ReportPeriod; date?: string; days?: string; contact?: string }) =>
+		get<AiReport>(`/api/v1/mailboxes/${mailboxId}/reports`, { params }),
+	listRequestCards: (mailboxId: string, params: { step: "all" | "check_request" | "prepare_campaign"; contact?: string; page?: string }) =>
+		get<{ items: AiCard[]; more: boolean; page: number }>(`/api/v1/mailboxes/${mailboxId}/requests`, { params }),
+	getUsage: (mailboxId: string, params: { period: ReportPeriod; date?: string; days?: string; contact?: string }) =>
+		get<{ range: ReportRange; groups: UsageGroup[] }>(`/api/v1/mailboxes/${mailboxId}/usage`, { params }),
+	listContacts: (mailboxId: string, page = 0) =>
+		get<{ items: Array<{ domain: string; threads: number; latest: string | null }>; more: boolean; page: number }>(`/api/v1/mailboxes/${mailboxId}/contacts`, {
+			params: { page: String(page) },
+		}),
+
 	// SLA metrics
 	getSlaMetrics: (mailboxId: string, window?: "24h" | "7d" | "30d") =>
 		get<{
@@ -334,7 +426,8 @@ const api = {
 			avgResponseHours: number;
 			p50ResponseHours: number;
 			p90ResponseHours: number;
-			overdue: Array<{ id: string; subject: string; sender: string; age_hours: number }>;
+				overdue: Array<{ id: string; subject: string; sender: string; age_hours: number }>;
+				sentIndexed?: number;
 			trend: Array<{ date: string; received: number; replied: number; avgHours: number }>;
 		}>(
 			`/api/v1/mailboxes/${mailboxId}/admin/sla`,
